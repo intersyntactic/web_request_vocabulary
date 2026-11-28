@@ -1,0 +1,19 @@
+name: is_web_request_vocabulary
+description: >-
+  A web request as proposed, as granted, and the site's response, with the
+  driver interface that carries one out and their JSON.
+version: 0.1.0
+repository: https://github.com/intersyntactic/web_request_vocabulary
+
+environment:
+  sdk: ^3.13.0
+
+dependencies:
+  is_action_outcome_vocabulary: ^0.1.0
+  is_sign_in_vocabulary: ^0.1.0
+  is_web_address_vocabulary: ^0.1.2
+
+dev_dependencies:
+  analyzer: ^14.7.0
+  lints: ^6.1.0
+  test: ^1.25.0

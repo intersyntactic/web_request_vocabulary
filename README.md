@@ -19,6 +19,6 @@ A web request, from proposal to response.
 grant is refused.
 
 It holds types and does nothing. It depends only on other vocabularies
-(`is_action_outcome_vocabulary`, `is_sign_in_vocabulary`,
+(`is_outcome_vocabulary`, `is_sign_in_vocabulary`,
 `is_web_address_vocabulary`) and on `dart:core`, `dart:convert` and
 `dart:typed_data`.

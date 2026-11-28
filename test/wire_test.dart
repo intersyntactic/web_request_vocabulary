@@ -31,6 +31,36 @@ void main() {
         throwsFormatException,
       );
     });
+
+    test('refuses two names the same ignoring case, naming the field', () {
+      expect(
+        () => decodeHeaders({
+          'content-type': 'application/json',
+          'Content-Type': 'application/x-www-form-urlencoded',
+        }),
+        throwsA(
+          isA<FormatException>().having(
+            (e) => e.message,
+            'message',
+            contains('headers.Content-Type'),
+          ),
+        ),
+      );
+    });
+
+    test('a proposal read back with such headers is refused', () {
+      final origin = Origin.parse('https://api.example.com')!;
+      final json = encodeProposedRequest(ProposedRequest(origin));
+      final withRepeat = {
+        ...json!
+            as Map<
+              String,
+              Object?
+            >, // cast-ok: encodeProposedRequest returns a map
+        'headers': {'accept': 'a', 'Accept': 'b'},
+      };
+      expect(() => decodeProposedRequest(withRepeat), throwsFormatException);
+    });
   });
 
   group('ProposedRequest and GrantedRequest', () {

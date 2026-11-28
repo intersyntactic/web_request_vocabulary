@@ -1,6 +1,6 @@
 import 'dart:typed_data';
 
-import 'package:is_action_outcome_vocabulary/is_action_outcome_vocabulary.dart';
+import 'package:is_outcome_vocabulary/is_outcome_vocabulary.dart';
 import 'package:is_sign_in_vocabulary/is_sign_in_vocabulary.dart';
 import 'package:is_web_address_vocabulary/is_web_address_vocabulary.dart';
 

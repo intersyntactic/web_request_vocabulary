@@ -4,6 +4,8 @@ import 'package:is_outcome_vocabulary/is_outcome_vocabulary.dart';
 import 'package:is_sign_in_vocabulary/is_sign_in_vocabulary.dart';
 import 'package:is_web_address_vocabulary/is_web_address_vocabulary.dart';
 
+import 'header_names.dart';
+
 /// What a [ProposedRequest] asks of its origin.
 enum Method { get, post, put, patch, delete }
 
@@ -14,8 +16,13 @@ bool isCredentialHeader(String name) =>
     _credentialHeaders.contains(name.toLowerCase());
 
 /// [headers], unmodifiable, or an [ArgumentError] when one of them is
-/// [isCredentialHeader]: that is a sign-in's secret to add, so it must
-/// never be something a tool wrote and the logbook kept.
+/// [isCredentialHeader], or when two names are the same ignoring case.
+///
+/// A credential is a sign-in's secret to add, so it must never be
+/// something a tool wrote and the logbook kept. Two names the same but
+/// for case, such as `content-type` and `Content-Type`, are one header to
+/// HTTP: a client sends only one of them, so the airlock could check one
+/// value while another is sent.
 Map<String, String> validatedHeaders(Map<String, String> headers) {
   for (final name in headers.keys) {
     if (isCredentialHeader(name)) {
@@ -25,6 +32,14 @@ Map<String, String> validatedHeaders(Map<String, String> headers) {
         "carries a credential, which is the sign-in's",
       );
     }
+  }
+  final repeated = headerNameRepeatedIgnoringCase(headers.keys);
+  if (repeated != null) {
+    throw ArgumentError.value(
+      repeated,
+      'headers',
+      'names a header already named, ignoring case',
+    );
   }
   return Map.unmodifiable(headers);
 }
@@ -47,7 +62,8 @@ enum BodyToKeep { none, text, bytes }
 ///
 /// [path] is appended to [origin]'s address. [signIn] names who it goes as;
 /// null sends under no sign-in. [headers] are [validatedHeaders]: never a
-/// credential, which is the sign-in's to add.
+/// credential, which is the sign-in's to add, and never two names the same
+/// ignoring case, so the header the airlock checks is the one sent.
 final class ProposedRequest {
   ProposedRequest(
     this.origin, {

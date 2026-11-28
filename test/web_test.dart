@@ -25,6 +25,46 @@ void main() {
         expect(() => validatedHeaders({name: 'secret'}), throwsArgumentError);
       });
     }
+
+    test('refuses two names the same ignoring case', () {
+      expect(
+        () => validatedHeaders({
+          'content-type': 'application/json',
+          'Content-Type': 'application/x-www-form-urlencoded',
+        }),
+        throwsA(
+          isA<ArgumentError>().having(
+            (e) => e.invalidValue,
+            'invalidValue',
+            'Content-Type',
+          ),
+        ),
+      );
+    });
+
+    test('allows different names that share a prefix', () {
+      expect(
+        validatedHeaders({'accept': 'a', 'accept-language': 'en'}),
+        hasLength(2),
+      );
+    });
+  });
+
+  group('ProposedRequest headers', () {
+    final origin = Origin.parse('https://api.example.com')!;
+
+    test('refuses two names the same ignoring case', () {
+      expect(
+        () => ProposedRequest(
+          origin,
+          headers: {
+            'content-type': 'application/json',
+            'CONTENT-TYPE': 'text/plain',
+          },
+        ),
+        throwsArgumentError,
+      );
+    });
   });
 
   group('ProposedRequest', () {

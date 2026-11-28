@@ -4,6 +4,7 @@ import 'dart:typed_data';
 import 'package:is_sign_in_vocabulary/is_sign_in_vocabulary.dart';
 import 'package:is_web_address_vocabulary/is_web_address_vocabulary.dart';
 
+import 'header_names.dart';
 import 'web.dart';
 
 /// [json] as a `Map<String, Object?>`, or a [FormatException] naming
@@ -59,6 +60,12 @@ Map<String, String> decodeHeaders(Object? json, [String field = 'headers']) {
       );
     }
     headers[entry.key] = _string(entry.value, '$field.${entry.key}');
+  }
+  final repeated = headerNameRepeatedIgnoringCase(headers.keys);
+  if (repeated != null) {
+    throw FormatException(
+      '$field.$repeated: names a header already named, ignoring case',
+    );
   }
   return Map.unmodifiable(headers);
 }

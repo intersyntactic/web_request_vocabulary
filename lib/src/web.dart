@@ -202,6 +202,10 @@ enum WhyNotFollowed {
   /// The request's sign-in is not for the hop's origin.
   signInNotForOrigin,
 
+  /// The hop is outside the paths the request's sign-in is pinned to on
+  /// its origin: the credential's own limit, apart from the grant's.
+  outsideSignInPins,
+
   /// The driver had already followed as many redirects as it follows.
   tooManyRedirects,
 }

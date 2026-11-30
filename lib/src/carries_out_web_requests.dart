@@ -19,10 +19,11 @@ import 'web.dart';
 /// partway, not [NothingRan]: the request was already sent.
 ///
 /// It follows a redirect only for a [Method.get], and only one
-/// [GrantedRequest.redirects] lets it follow; every hop it followed is
+/// [GrantedRequest.redirects] decides to follow; every hop it followed is
 /// named, in order, in [WebResponse.redirects]. A 3xx it does not follow
-/// is the response, an [UnsuccessfulResponse] carrying that status, and
-/// where it pointed is not recorded.
+/// is the response: a [RedirectNotFollowedResponse] carrying that status
+/// and the driver's [WhyNotFollowed], the rule's own when the rule refused
+/// the hop. Where the hop pointed is recorded only as its site.
 abstract interface class CarriesOutWebRequests {
   Future<Outcome<WebResponse>> carryOutWebRequest(GrantedRequest request);
 }

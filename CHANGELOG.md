@@ -13,14 +13,17 @@ Breaking, wire included.
 - `GrantedRequest.grantedPathPrefix` is now `GrantedRequest.redirects`, a
   sealed `RedirectRule`: `FollowsNoRedirect` or `RedirectsStayUnder` an
   `AddressPrefix`. `GrantedRequest.under` returns null, rather than
-  throwing, when the rule doesn't cover the request. `RedirectRule.follows`
-  decides each hop, and never follows one to another origin, outside the
+  throwing, when the rule doesn't cover the request. `RedirectRule.decide`
+  decides each hop: `FollowRedirect`, or `RedirectNotFollowed` with a
+  `WhyNotFollowed`. It never follows one to another origin, outside the
   prefix, or carrying a query, fragment or credentials.
 - `RedirectedTo.of`, which stripped a hop's query, is gone: a hop with one
   is not followed. `RedirectedTo.parse` reads a recorded hop back.
 - `WebResponse` is sealed: `SuccessfulResponse` (a 2xx `SuccessfulStatus`,
-  `created`, `body`) or `UnsuccessfulResponse` (an `UnsuccessfulStatus`,
-  `refusedBecause`). A 3xx not followed is an `UnsuccessfulResponse`.
+  `created`, `body`), `RedirectNotFollowedResponse` (a 3xx
+  `RedirectStatus` and the driver's `RedirectNotFollowed`, which records
+  only the hop's site) or `UnsuccessfulResponse` (a 1xx, 4xx or 5xx
+  `UnsuccessfulStatus`, `refusedBecause` in the site's words).
   `ResponseStatus.parse` is null outside 100 to 599.
 - `BytesBody` and `WebResponse.redirects` hold unmodifiable copies.
 - Every decoder refuses a key it doesn't expect, so a 0.1 `headers` or

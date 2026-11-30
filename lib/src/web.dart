@@ -94,9 +94,10 @@ final class ProposedRequest {
 sealed class RedirectRule {
   const RedirectRule();
 
-  /// [hop], an absolute address a redirect points to, as the redirect this
-  /// rule lets the driver follow, or null when it may not be followed.
-  RedirectedTo? follows(Uri hop);
+  /// Whether the driver may follow a redirect to [hop], the absolute
+  /// address it points to: a [FollowRedirect] naming the hop to record, or
+  /// a [RedirectNotFollowed] saying why not.
+  RedirectDecision decide(Uri hop);
 }
 
 /// Follows no redirect: a 3xx answer is the response.
@@ -104,7 +105,8 @@ final class FollowsNoRedirect extends RedirectRule {
   const FollowsNoRedirect();
 
   @override
-  RedirectedTo? follows(Uri hop) => null;
+  RedirectDecision decide(Uri hop) =>
+      RedirectNotFollowed(WhyNotFollowed.noRedirectGranted, to: _originOf(hop));
 
   @override
   bool operator ==(Object other) => other is FollowsNoRedirect;
@@ -122,17 +124,26 @@ final class RedirectsStayUnder extends RedirectRule {
   final AddressPrefix under;
 
   @override
-  RedirectedTo? follows(Uri hop) {
-    final to = RedirectedTo.parse(hop.toString());
-    if (to == null) return null;
-    final origin = Origin.parse(
-      Uri(scheme: hop.scheme, host: hop.host, port: hop.port).toString(),
-    );
-    final path = WebPath.parse(hop.path);
-    if (origin == null || path == null || !under.covers(origin, path)) {
-      return null;
+  RedirectDecision decide(Uri hop) {
+    final origin = _originOf(hop);
+    if (origin == null) {
+      return const RedirectNotFollowed(WhyNotFollowed.notAWebAddress);
     }
-    return to;
+    if (hop.hasQuery || hop.hasFragment || hop.userInfo.isNotEmpty) {
+      return RedirectNotFollowed(
+        WhyNotFollowed.carriesQueryFragmentOrCredentials,
+        to: origin,
+      );
+    }
+    if (origin != under.origin) {
+      return RedirectNotFollowed(WhyNotFollowed.otherOrigin, to: origin);
+    }
+    final path = WebPath.parse(hop.path);
+    final to = RedirectedTo.parse(hop.toString());
+    if (path == null || to == null || !under.pathPrefix.covers(path)) {
+      return RedirectNotFollowed(WhyNotFollowed.outsidePrefix, to: origin);
+    }
+    return FollowRedirect._(to);
   }
 
   @override
@@ -141,6 +152,76 @@ final class RedirectsStayUnder extends RedirectRule {
 
   @override
   int get hashCode => under.hashCode;
+}
+
+/// [hop]'s http(s) site, or null when it is not an absolute http(s)
+/// address. A site carries no query or credentials, so it is safe to record
+/// whatever the hop carried.
+Origin? _originOf(Uri hop) => Origin.parse(
+  Uri(scheme: hop.scheme, host: hop.host, port: hop.port).toString(),
+);
+
+/// What a driver does with one redirect: [FollowRedirect] or
+/// [RedirectNotFollowed].
+sealed class RedirectDecision {
+  const RedirectDecision();
+}
+
+/// Follow the redirect, recording it as [to]. Made only by
+/// [RedirectRule.decide].
+final class FollowRedirect extends RedirectDecision {
+  const FollowRedirect._(this.to);
+
+  final RedirectedTo to;
+}
+
+/// Why a driver did not follow a redirect.
+enum WhyNotFollowed {
+  /// The grant follows no redirect.
+  noRedirectGranted,
+
+  /// The hop is not an absolute http(s) address.
+  notAWebAddress,
+
+  /// The hop carries a query, fragment or credentials, where a signed
+  /// address keeps its token.
+  carriesQueryFragmentOrCredentials,
+
+  /// The hop is on another origin than the grant stays under.
+  otherOrigin,
+
+  /// The hop is on the grant's origin, outside its path prefix.
+  outsidePrefix,
+
+  /// The request was not a [Method.get]; a driver follows only those.
+  notAGet,
+
+  /// The 3xx named no address to go to.
+  noLocation,
+
+  /// The request's sign-in is not for the hop's origin.
+  signInNotForOrigin,
+
+  /// The driver had already followed as many redirects as it follows.
+  tooManyRedirects,
+}
+
+/// A redirect a driver did not follow: [why], said by the driver, never by
+/// the site, and the site [to] it pointed at when it was a web address.
+/// The rest of where it pointed is not recorded, since a signed address
+/// carries its token there.
+final class RedirectNotFollowed extends RedirectDecision {
+  const RedirectNotFollowed(this.why, {this.to});
+
+  final WhyNotFollowed why;
+  final Origin? to;
+
+  @override
+  bool operator ==(Object other) =>
+      other is RedirectNotFollowed && other.why == why && other.to == to;
+
+  @override
+  int get hashCode => Object.hash(why, to);
 }
 
 /// A [ProposedRequest] the airlock granted, following [redirects]: what a
@@ -193,7 +274,7 @@ final class BytesBody extends ResponseBody {
 }
 
 /// A redirect the driver followed, as recorded: an http(s) address with no
-/// query, fragment or credentials. Made by [RedirectRule.follows], which
+/// query, fragment or credentials. Made by [RedirectRule.decide], which
 /// follows no other kind, or read back with [parse].
 final class RedirectedTo {
   const RedirectedTo._(this.value);
@@ -228,14 +309,15 @@ final class RedirectedTo {
   String toString() => value.toString();
 }
 
-/// A response's HTTP status, 100 to 599: a [SuccessfulStatus] for 2xx and
-/// an [UnsuccessfulStatus] for any other.
+/// A response's HTTP status, 100 to 599: a [SuccessfulStatus] for 2xx, a
+/// [RedirectStatus] for 3xx and an [UnsuccessfulStatus] for any other.
 sealed class ResponseStatus {
   const ResponseStatus._(this.code);
 
   /// [code] as a status, or null when it is outside 100 to 599.
   static ResponseStatus? parse(int code) => switch (code) {
     >= 200 && < 300 => SuccessfulStatus._(code),
+    >= 300 && < 400 => RedirectStatus._(code),
     >= 100 && < 600 => UnsuccessfulStatus._(code),
     _ => null,
   };
@@ -258,8 +340,12 @@ final class SuccessfulStatus extends ResponseStatus {
   const SuccessfulStatus._(super.code) : super._();
 }
 
-/// A status outside 2xx: informational, a redirect not followed, or a
-/// client or server error.
+/// A 3xx status.
+final class RedirectStatus extends ResponseStatus {
+  const RedirectStatus._(super.code) : super._();
+}
+
+/// A 1xx, 4xx or 5xx status.
 final class UnsuccessfulStatus extends ResponseStatus {
   const UnsuccessfulStatus._(super.code) : super._();
 }
@@ -294,9 +380,23 @@ final class SuccessfulResponse extends WebResponse {
   final ResponseBody body;
 }
 
-/// Any other answer, a 3xx not followed included. [refusedBecause] is why,
-/// in the site's own words, so a reader can say why without a log only the
-/// driver's host can see. No body is kept.
+/// A 3xx answer the driver did not follow, and [notFollowed], the driver's
+/// reason. No body is kept.
+final class RedirectNotFollowedResponse extends WebResponse {
+  RedirectNotFollowedResponse(
+    this.status,
+    this.notFollowed, {
+    List<RedirectedTo> redirects = const [],
+  }) : super(redirects);
+
+  @override
+  final RedirectStatus status;
+  final RedirectNotFollowed notFollowed;
+}
+
+/// A 1xx, 4xx or 5xx answer. [refusedBecause] is why, in the site's own
+/// words, so a reader can say why without a log only the driver's host can
+/// see. No body is kept.
 final class UnsuccessfulResponse extends WebResponse {
   UnsuccessfulResponse(
     this.status, {

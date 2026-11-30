@@ -236,6 +236,10 @@ Object? encodeWebResponse(WebResponse response) => {
       'created': ?created,
       if (body is! NoBody) 'body': encodeResponseBody(body),
     },
+    RedirectNotFollowedResponse(:final notFollowed) => {
+      'outcome': 'redirectNotFollowed',
+      'notFollowed': encodeRedirectNotFollowed(notFollowed),
+    },
     UnsuccessfulResponse(:final refusedBecause) => {
       'outcome': 'unsuccessful',
       'refusedBecause': ?refusedBecause,
@@ -247,34 +251,36 @@ Object? encodeWebResponse(WebResponse response) => {
 };
 
 const _successfulKeys = {'outcome', 'status', 'created', 'body', 'redirects'};
+const _notFollowedKeys = {'outcome', 'status', 'notFollowed', 'redirects'};
 const _unsuccessfulKeys = {'outcome', 'status', 'refusedBecause', 'redirects'};
 
 WebResponse decodeWebResponse(Object? json, [String field = 'webResponse']) {
   final outcome = _object(json, field, {
     ..._successfulKeys,
+    ..._notFollowedKeys,
     ..._unsuccessfulKeys,
   })['outcome'];
   // wire-ok: this is the wire; decodeX pairs with encodeX above
   return switch (outcome) {
     'successful' => _successful(_object(json, field, _successfulKeys), field),
+    'redirectNotFollowed' => _notFollowed(
+      _object(json, field, _notFollowedKeys),
+      field,
+    ),
     'unsuccessful' => _unsuccessful(
       _object(json, field, _unsuccessfulKeys),
       field,
     ),
     final other => throw FormatException(
-      '$field.outcome: not "successful" or "unsuccessful" ($other)',
+      '$field.outcome: not "successful", "redirectNotFollowed" or '
+      '"unsuccessful" ($other)',
     ),
   };
 }
 
 SuccessfulResponse _successful(Map<String, Object?> map, String field) =>
     SuccessfulResponse(
-      switch (_status(map, field)) {
-        final SuccessfulStatus status => status,
-        UnsuccessfulStatus(:final code) => throw FormatException(
-          '$field.status: not 2xx for a successful response ($code)',
-        ),
-      },
+      _status<SuccessfulStatus>(map, field, '2xx'),
       created: _optionalString(map['created'], '$field.created'),
       body: map.containsKey('body')
           ? decodeResponseBody(map['body'], '$field.body')
@@ -282,14 +288,18 @@ SuccessfulResponse _successful(Map<String, Object?> map, String field) =>
       redirects: _redirects(map, field),
     );
 
+RedirectNotFollowedResponse _notFollowed(
+  Map<String, Object?> map,
+  String field,
+) => RedirectNotFollowedResponse(
+  _status<RedirectStatus>(map, field, '3xx'),
+  decodeRedirectNotFollowed(map['notFollowed'], '$field.notFollowed'),
+  redirects: _redirects(map, field),
+);
+
 UnsuccessfulResponse _unsuccessful(Map<String, Object?> map, String field) =>
     UnsuccessfulResponse(
-      switch (_status(map, field)) {
-        final UnsuccessfulStatus status => status,
-        SuccessfulStatus(:final code) => throw FormatException(
-          '$field.status: 2xx for an unsuccessful response ($code)',
-        ),
-      },
+      _status<UnsuccessfulStatus>(map, field, '1xx, 4xx or 5xx'),
       refusedBecause: _optionalString(
         map['refusedBecause'],
         '$field.refusedBecause',
@@ -297,10 +307,41 @@ UnsuccessfulResponse _unsuccessful(Map<String, Object?> map, String field) =>
       redirects: _redirects(map, field),
     );
 
-ResponseStatus _status(Map<String, Object?> map, String field) {
+/// The status in [map], or a [FormatException] when it is not a [S], the
+/// [range] its outcome allows.
+S _status<S extends ResponseStatus>(
+  Map<String, Object?> map,
+  String field,
+  String range,
+) {
   final code = _int(map['status'], '$field.status');
-  return ResponseStatus.parse(code) ??
-      (throw FormatException('$field.status: not 100 to 599 ($code)'));
+  return switch (ResponseStatus.parse(code)) {
+    final S status => status,
+    SuccessfulStatus() ||
+    RedirectStatus() ||
+    UnsuccessfulStatus() ||
+    null => throw FormatException('$field.status: not $range ($code)'),
+  };
+}
+
+// RedirectNotFollowed
+
+Object? encodeRedirectNotFollowed(RedirectNotFollowed notFollowed) => {
+  'why': notFollowed.why.name,
+  if (notFollowed.to case final to?) 'to': encodeOrigin(to),
+};
+
+RedirectNotFollowed decodeRedirectNotFollowed(
+  Object? json, [
+  String field = 'notFollowed',
+]) {
+  final map = _object(json, field, const {'why', 'to'});
+  final why = _string(map['why'], '$field.why');
+  return RedirectNotFollowed(
+    WhyNotFollowed.values.where((w) => w.name == why).firstOrNull ??
+        (throw FormatException('$field.why: not a reason ($why)')),
+    to: map['to'] == null ? null : decodeOrigin(map['to'], '$field.to'),
+  );
 }
 
 List<RedirectedTo> _redirects(Map<String, Object?> map, String field) =>

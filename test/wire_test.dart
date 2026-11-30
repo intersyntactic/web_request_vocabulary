@@ -33,6 +33,11 @@ UnsuccessfulStatus _unsuccessful(int code) =>
       _ => fail('$code is not unsuccessful'),
     };
 
+RedirectStatus _redirect(int code) => switch (ResponseStatus.parse(code)) {
+  final RedirectStatus s => s,
+  _ => fail('$code is not a redirect'),
+};
+
 void main() {
   final origin = Origin.parse('https://api.example.com')!;
   final under = AddressPrefix.of(origin, PathPrefix.parse('/v1/')!);
@@ -266,14 +271,83 @@ void main() {
       expect(successful.redirects, [hop]);
     });
 
-    test('round-trips an unfollowed redirect as unsuccessful', () {
-      final decoded = decodeWebResponse(
-        _overTheWire(
-          encodeWebResponse(UnsuccessfulResponse(_unsuccessful(302))),
-        ),
+    for (final notFollowed in [
+      RedirectNotFollowed(
+        WhyNotFollowed.otherOrigin,
+        to: Origin.parse('https://tenant.sharepoint.example'),
+      ),
+      const RedirectNotFollowed(WhyNotFollowed.notAWebAddress),
+      const RedirectNotFollowed(WhyNotFollowed.tooManyRedirects),
+    ]) {
+      test('round-trips a redirect not followed: ${notFollowed.why}', () {
+        final decoded = decodeWebResponse(
+          _overTheWire(
+            encodeWebResponse(
+              RedirectNotFollowedResponse(
+                _redirect(302),
+                notFollowed,
+                redirects: [hop],
+              ),
+            ),
+          ),
+        );
+        expect(decoded.status.code, 302);
+        expect(decoded.redirects, [hop]);
+        expect(switch (decoded) {
+          RedirectNotFollowedResponse(:final notFollowed) => notFollowed,
+          SuccessfulResponse() || UnsuccessfulResponse() => null,
+        }, notFollowed);
+      });
+    }
+
+    test('refuses a redirect not followed with no reason', () {
+      expect(
+        () => decodeWebResponse({
+          'outcome': 'redirectNotFollowed',
+          'status': 302,
+        }),
+        _formatNaming('webResponse.notFollowed'),
       );
-      expect(decoded.status.code, 302);
-      expect(decoded, isA<UnsuccessfulResponse>());
+    });
+
+    test('refuses an unknown reason', () {
+      expect(
+        () => decodeWebResponse({
+          'outcome': 'redirectNotFollowed',
+          'status': 302,
+          'notFollowed': {'why': 'felt like it'},
+        }),
+        _formatNaming('webResponse.notFollowed.why'),
+      );
+    });
+
+    test('refuses a reason whose site carries a path', () {
+      expect(
+        () => decodeWebResponse({
+          'outcome': 'redirectNotFollowed',
+          'status': 302,
+          'notFollowed': {
+            'why': 'otherOrigin',
+            'to': 'https://a.example/download?sig=t',
+          },
+        }),
+        _formatNaming('webResponse.notFollowed.to'),
+      );
+    });
+
+    test('refuses a 3xx outcome without a 3xx status, and the reverse', () {
+      expect(
+        () => decodeWebResponse({
+          'outcome': 'redirectNotFollowed',
+          'status': 404,
+          'notFollowed': {'why': 'noLocation'},
+        }),
+        _formatNaming('webResponse.status'),
+      );
+      expect(
+        () => decodeWebResponse({'outcome': 'unsuccessful', 'status': 302}),
+        _formatNaming('webResponse.status'),
+      );
     });
 
     test('round-trips why a site refused', () {

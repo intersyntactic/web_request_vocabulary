@@ -92,43 +92,108 @@ void main() {
   });
 
   group('FollowsNoRedirect', () {
-    test('follows nothing, even its own address', () {
+    test('follows nothing, even its own address, naming the site', () {
       expect(
-        const FollowsNoRedirect().follows(
-          Uri.parse('https://graph.example.com/v1.0/drives/d/x'),
+        const FollowsNoRedirect().decide(
+          Uri.parse('https://graph.example.com/v1.0/drives/d/x?t=1'),
         ),
-        isNull,
+        RedirectNotFollowed(WhyNotFollowed.noRedirectGranted, to: origin),
       );
     });
   });
 
   group('RedirectsStayUnder', () {
     final rule = RedirectsStayUnder(drive);
+    final sharepoint = Origin.parse('https://tenant.sharepoint.example')!;
 
     test('follows a hop under its prefix, recorded as it was', () {
-      expect(
-        rule
-            .follows(Uri.parse('https://graph.example.com/v1.0/drives/d/x'))
-            ?.toString(),
-        'https://graph.example.com/v1.0/drives/d/x',
-      );
+      expect(switch (rule.decide(
+        Uri.parse('https://graph.example.com/v1.0/drives/d/x'),
+      )) {
+        FollowRedirect(:final to) => to.toString(),
+        RedirectNotFollowed(:final why) => fail('not followed: $why'),
+      }, 'https://graph.example.com/v1.0/drives/d/x');
     });
 
-    for (final (why, hop) in [
-      ('a sibling route', 'https://graph.example.com/v1.0/drives/e/x'),
-      ('the parent', 'https://graph.example.com/v1.0/drives/'),
-      ('another origin', 'https://tenant.sharepoint.example/v1.0/drives/d/x'),
-      ('another port', 'https://graph.example.com:8443/v1.0/drives/d/x'),
-      ('plain http', 'http://graph.example.com/v1.0/drives/d/x'),
-      ('a query', 'https://graph.example.com/v1.0/drives/d/x?tempauth=t'),
-      ('a fragment', 'https://graph.example.com/v1.0/drives/d/x#t'),
-      ('credentials', 'https://u:p@graph.example.com/v1.0/drives/d/x'),
-      ('a dot-dot escape', 'https://graph.example.com/v1.0/drives/d/%2e%2e/e'),
-      ('a relative address', '/v1.0/drives/d/x'),
-      ('another scheme', 'ftp://graph.example.com/v1.0/drives/d/x'),
+    const outsidePrefix = WhyNotFollowed.outsidePrefix;
+    const otherOrigin = WhyNotFollowed.otherOrigin;
+    const carriesToken = WhyNotFollowed.carriesQueryFragmentOrCredentials;
+    for (final (what, hop, why, to) in [
+      (
+        'a sibling route',
+        'https://graph.example.com/v1.0/drives/e/x',
+        outsidePrefix,
+        origin,
+      ),
+      (
+        'the parent',
+        'https://graph.example.com/v1.0/drives/',
+        outsidePrefix,
+        origin,
+      ),
+      (
+        'a dot-dot escape',
+        'https://graph.example.com/v1.0/drives/d/%2e%2e/e',
+        outsidePrefix,
+        origin,
+      ),
+      (
+        'another origin',
+        'https://tenant.sharepoint.example/v1.0/drives/d/x',
+        otherOrigin,
+        sharepoint,
+      ),
+      (
+        'another port',
+        'https://graph.example.com:8443/v1.0/drives/d/x',
+        otherOrigin,
+        Origin.parse('https://graph.example.com:8443'),
+      ),
+      (
+        'plain http',
+        'http://graph.example.com/v1.0/drives/d/x',
+        otherOrigin,
+        Origin.parse('http://graph.example.com'),
+      ),
+      (
+        'a signed address on another origin',
+        'https://tenant.sharepoint.example/download.aspx?tempauth=t',
+        carriesToken,
+        sharepoint,
+      ),
+      (
+        'a query',
+        'https://graph.example.com/v1.0/drives/d/x?tempauth=t',
+        carriesToken,
+        origin,
+      ),
+      (
+        'a fragment',
+        'https://graph.example.com/v1.0/drives/d/x#t',
+        carriesToken,
+        origin,
+      ),
+      (
+        'credentials',
+        'https://u:p@graph.example.com/v1.0/drives/d/x',
+        carriesToken,
+        origin,
+      ),
+      (
+        'a relative address',
+        '/v1.0/drives/d/x',
+        WhyNotFollowed.notAWebAddress,
+        null,
+      ),
+      (
+        'another scheme',
+        'ftp://graph.example.com/v1.0/drives/d/x',
+        WhyNotFollowed.notAWebAddress,
+        null,
+      ),
     ]) {
-      test('does not follow $why', () {
-        expect(rule.follows(Uri.parse(hop)), isNull);
+      test('does not follow $what, saying why', () {
+        expect(rule.decide(Uri.parse(hop)), RedirectNotFollowed(why, to: to));
       });
     }
   });
@@ -158,8 +223,13 @@ void main() {
       expect(ResponseStatus.parse(299), isA<SuccessfulStatus>());
     });
 
-    test('any other status in range is unsuccessful', () {
-      for (final code in [100, 199, 302, 404, 599]) {
+    test('3xx is a redirect', () {
+      expect(ResponseStatus.parse(300), isA<RedirectStatus>());
+      expect(ResponseStatus.parse(399), isA<RedirectStatus>());
+    });
+
+    test('1xx, 4xx and 5xx are unsuccessful', () {
+      for (final code in [100, 199, 400, 404, 599]) {
         expect(ResponseStatus.parse(code), isA<UnsuccessfulStatus>());
       }
     });

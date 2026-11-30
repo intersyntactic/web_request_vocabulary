@@ -2,7 +2,7 @@ name: is_web_request_vocabulary
 description: >-
   A web request as proposed, as granted, and the site's response, with the
   driver interface that carries one out and their JSON.
-version: 0.1.1
+version: 0.2.0
 repository: https://github.com/intersyntactic/web_request_vocabulary
 
 environment:

@@ -1,6 +1,7 @@
 /// A web request as a tool or the model proposes it, as the airlock grants
-/// it, and the site's response, with the [CarriesOutWebRequests] driver
-/// interface that carries one out and their JSON.
+/// it with the redirects it may follow, and the site's response, with the
+/// [CarriesOutWebRequests] driver interface that carries one out and their
+/// JSON.
 library;
 
 import 'src/carries_out_web_requests.dart';

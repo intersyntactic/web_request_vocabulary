@@ -4,18 +4,33 @@ import 'dart:typed_data';
 import 'package:is_sign_in_vocabulary/is_sign_in_vocabulary.dart';
 import 'package:is_web_address_vocabulary/is_web_address_vocabulary.dart';
 
-import 'header_names.dart';
 import 'web.dart';
 
-/// [json] as a `Map<String, Object?>`, or a [FormatException] naming
-/// [field].
-Map<String, Object?> _object(Object? json, String field) => switch (json) {
-  final Map<String, Object?> map => map,
-  _ => throw FormatException('$field: not an object'),
-};
+/// [json] as a `Map<String, Object?>` holding no key but [keys], or a
+/// [FormatException] naming [field] and the first key it doesn't expect.
+Map<String, Object?> _object(Object? json, String field, Set<String> keys) {
+  final map = switch (json) {
+    final Map<String, Object?> map => map,
+    _ => throw FormatException('$field: not an object'),
+  };
+  for (final key in map.keys) {
+    if (!keys.contains(key)) {
+      throw FormatException('$field.$key: not expected here');
+    }
+  }
+  return map;
+}
 
 /// [json] as a [String], or a [FormatException] naming [field].
 String _string(Object? json, String field) => switch (json) {
+  final String s => s,
+  _ => throw FormatException('$field: not a string'),
+};
+
+/// [json] as a [String], null when absent or null, or a [FormatException]
+/// naming [field].
+String? _optionalString(Object? json, String field) => switch (json) {
+  null => null,
   final String s => s,
   _ => throw FormatException('$field: not a string'),
 };
@@ -46,31 +61,34 @@ Method decodeMethod(Object? json, [String field = 'method']) {
       (throw FormatException('$field: not a method ($raw)'));
 }
 
-// Headers
+// ContentType
 
-Object? encodeHeaders(Map<String, String> headers) => headers;
+Object? encodeContentType(ContentType type) => type.value;
 
-Map<String, String> decodeHeaders(Object? json, [String field = 'headers']) {
-  final map = _object(json, field);
-  final headers = <String, String>{};
-  for (final entry in map.entries) {
-    if (isCredentialHeader(entry.key)) {
-      throw FormatException(
-        "$field.${entry.key}: carries a credential, which is the sign-in's",
-      );
-    }
-    headers[entry.key] = _string(entry.value, '$field.${entry.key}');
-  }
-  final repeated = headerNameRepeatedIgnoringCase(headers.keys);
-  if (repeated != null) {
-    throw FormatException(
-      '$field.$repeated: names a header already named, ignoring case',
-    );
-  }
-  return Map.unmodifiable(headers);
+ContentType decodeContentType(Object? json, [String field = 'contentType']) {
+  final raw = _string(json, field);
+  return ContentType.parse(raw) ??
+      (throw FormatException('$field: not a media type ($raw)'));
+}
+
+// RequestBody
+
+Object? encodeRequestBody(RequestBody body) => {
+  'text': body.text,
+  'contentType': encodeContentType(body.contentType),
+};
+
+RequestBody decodeRequestBody(Object? json, [String field = 'body']) {
+  final map = _object(json, field, const {'text', 'contentType'});
+  return RequestBody(
+    _string(map['text'], '$field.text'),
+    decodeContentType(map['contentType'], '$field.contentType'),
+  );
 }
 
 // ProposedRequest
+
+const _proposedKeys = {'origin', 'method', 'path', 'signIn', 'body', 'keep'};
 
 Object? encodeProposedRequest(ProposedRequest request) => _proposedMap(request);
 
@@ -79,55 +97,39 @@ Map<String, Object?> _proposedMap(ProposedRequest request) => {
   'method': encodeMethod(request.method),
   'path': encodeWebPath(request.path),
   'signIn': request.signIn == null ? null : encodeSignIn(request.signIn!),
-  'headers': encodeHeaders(request.headers),
-  'body': request.body,
+  if (request.body case final body?) 'body': encodeRequestBody(body),
   if (request.keep != BodyToKeep.none) 'keep': encodeBodyToKeep(request.keep),
 };
 
-/// A proposal read back. One that names a `grantedPathPrefix` is refused:
-/// only the airlock grants, so a proposal claiming a grant is forged.
+/// A proposal read back. Any key it doesn't name is refused, a grant's
+/// `redirects` included: only the airlock grants, so a proposal claiming a
+/// grant is forged.
 ProposedRequest decodeProposedRequest(
   Object? json, [
   String field = 'request',
-]) {
-  final map = _object(json, field);
-  if (map.containsKey(_grantedPathPrefix)) {
-    throw FormatException(
-      '$field.$_grantedPathPrefix: a proposal carries no grant',
-    );
-  }
-  return _proposedFrom(map, field);
-}
+]) => _proposedFrom(_object(json, field, _proposedKeys), field);
 
 // GrantedRequest
 
 Object? encodeGrantedRequest(GrantedRequest request) => {
   ..._proposedMap(request.proposed),
-  _grantedPathPrefix: encodePathPrefix(request.grantedPathPrefix),
+  'redirects': encodeRedirectRule(request.redirects),
 };
 
 /// A granted request read back, as a driver's service receives it: the
-/// proposed fields and a required `grantedPathPrefix` covering the path.
+/// proposed fields and a required `redirects` rule, which, when it stays
+/// under a prefix, covers the request itself.
 GrantedRequest decodeGrantedRequest(Object? json, [String field = 'request']) {
-  final map = _object(json, field);
-  if (!map.containsKey(_grantedPathPrefix)) {
-    throw FormatException('$field.$_grantedPathPrefix: missing');
+  final map = _object(json, field, {..._proposedKeys, 'redirects'});
+  if (!map.containsKey('redirects')) {
+    throw FormatException('$field.redirects: missing');
   }
-  final prefix = decodePathPrefix(
-    map[_grantedPathPrefix],
-    '$field.$_grantedPathPrefix',
-  );
-  final proposed = _proposedFrom(map, field);
-  if (!prefix.covers(proposed.path)) {
-    throw FormatException(
-      '$field.path: not under $field.$_grantedPathPrefix '
-      '(${proposed.path}, $prefix)',
-    );
-  }
-  return GrantedRequest.under(proposed, prefix);
+  final redirects = decodeRedirectRule(map['redirects'], '$field.redirects');
+  return GrantedRequest.under(_proposedFrom(map, field), redirects) ??
+      (throw FormatException(
+        '$field.redirects: does not cover the request it grants',
+      ));
 }
-
-const _grantedPathPrefix = 'grantedPathPrefix';
 
 ProposedRequest _proposedFrom(Map<String, Object?> map, String field) =>
     ProposedRequest(
@@ -141,18 +143,38 @@ ProposedRequest _proposedFrom(Map<String, Object?> map, String field) =>
       signIn: map['signIn'] == null
           ? null
           : decodeSignIn(map['signIn'], '$field.signIn'),
-      headers: map.containsKey('headers')
-          ? decodeHeaders(map['headers'], '$field.headers')
-          : const {},
-      body: switch (map['body']) {
-        null => null,
-        final String body => body,
-        _ => throw FormatException('$field.body: not a string'),
-      },
+      body: map['body'] == null
+          ? null
+          : decodeRequestBody(map['body'], '$field.body'),
       keep: map.containsKey('keep')
           ? decodeBodyToKeep(map['keep'], '$field.keep')
           : BodyToKeep.none,
     );
+
+// RedirectRule
+
+Object? encodeRedirectRule(RedirectRule rule) => switch (rule) {
+  FollowsNoRedirect() => {'rule': 'none'},
+  RedirectsStayUnder(:final under) => {
+    'rule': 'stayUnder',
+    'under': encodeAddressPrefix(under),
+  },
+};
+
+RedirectRule decodeRedirectRule(Object? json, [String field = 'redirects']) {
+  final map = _object(json, field, const {'rule', 'under'});
+  // wire-ok: this is the wire; decodeX pairs with encodeX above
+  return switch (map['rule']) {
+    'none' when !map.containsKey('under') => const FollowsNoRedirect(),
+    'none' => throw FormatException('$field.under: not expected here'),
+    'stayUnder' => RedirectsStayUnder(
+      decodeAddressPrefix(map['under'], '$field.under'),
+    ),
+    final other => throw FormatException(
+      '$field.rule: not "none" or "stayUnder" ($other)',
+    ),
+  };
+}
 
 // BodyToKeep
 
@@ -173,12 +195,19 @@ Object? encodeResponseBody(ResponseBody body) => switch (body) {
 };
 
 ResponseBody decodeResponseBody(Object? json, [String field = 'body']) {
-  final map = _object(json, field);
+  final map = _object(json, field, const {'kind', 'text', 'base64'});
   // wire-ok: this is the wire; decodeX pairs with encodeX above
   return switch (map['kind']) {
-    'none' => const NoBody(),
-    'text' => TextBody(_string(map['text'], '$field.text')),
-    'bytes' => BytesBody(_base64(map['base64'], '$field.base64')),
+    'none' when map.length == 1 => const NoBody(),
+    'text' when !map.containsKey('base64') => TextBody(
+      _string(map['text'], '$field.text'),
+    ),
+    'bytes' when !map.containsKey('text') => BytesBody(
+      _base64(map['base64'], '$field.base64'),
+    ),
+    'none' || 'text' || 'bytes' => throw FormatException(
+      '$field: carries a field its kind does not',
+    ),
     final other => throw FormatException(
       '$field.kind: not "none", "text" or "bytes" ($other)',
     ),
@@ -193,45 +222,93 @@ RedirectedTo decodeRedirectedTo(Object? json, [String field = 'redirectedTo']) {
   final raw = _string(json, field);
   return RedirectedTo.parse(raw) ??
       (throw FormatException(
-        '$field: not an http(s) address without query or credentials',
+        '$field: not an http(s) address without query, fragment or '
+        'credentials',
       ));
 }
 
 // WebResponse
 
 Object? encodeWebResponse(WebResponse response) => {
-  'status': response.status,
-  'created': response.created,
-  'refusedBecause': response.refusedBecause,
-  if (response.body is! NoBody) 'body': encodeResponseBody(response.body),
+  ...switch (response) {
+    SuccessfulResponse(:final created, :final body) => {
+      'outcome': 'successful',
+      'created': ?created,
+      if (body is! NoBody) 'body': encodeResponseBody(body),
+    },
+    UnsuccessfulResponse(:final refusedBecause) => {
+      'outcome': 'unsuccessful',
+      'refusedBecause': ?refusedBecause,
+    },
+  },
+  'status': response.status.code,
   if (response.redirects.isNotEmpty)
     'redirects': [for (final to in response.redirects) encodeRedirectedTo(to)],
 };
 
+const _successfulKeys = {'outcome', 'status', 'created', 'body', 'redirects'};
+const _unsuccessfulKeys = {'outcome', 'status', 'refusedBecause', 'redirects'};
+
 WebResponse decodeWebResponse(Object? json, [String field = 'webResponse']) {
-  final map = _object(json, field);
-  return WebResponse(
-    status: _int(map['status'], '$field.status'),
-    created: switch (map['created']) {
-      null => null,
-      final String created => created,
-      _ => throw FormatException('$field.created: not a string'),
-    },
-    refusedBecause: switch (map['refusedBecause']) {
-      null => null,
-      final String why => why,
-      _ => throw FormatException('$field.refusedBecause: not a string'),
-    },
-    body: map.containsKey('body')
-        ? decodeResponseBody(map['body'], '$field.body')
-        : const NoBody(),
-    redirects: switch (map['redirects']) {
+  final outcome = _object(json, field, {
+    ..._successfulKeys,
+    ..._unsuccessfulKeys,
+  })['outcome'];
+  // wire-ok: this is the wire; decodeX pairs with encodeX above
+  return switch (outcome) {
+    'successful' => _successful(_object(json, field, _successfulKeys), field),
+    'unsuccessful' => _unsuccessful(
+      _object(json, field, _unsuccessfulKeys),
+      field,
+    ),
+    final other => throw FormatException(
+      '$field.outcome: not "successful" or "unsuccessful" ($other)',
+    ),
+  };
+}
+
+SuccessfulResponse _successful(Map<String, Object?> map, String field) =>
+    SuccessfulResponse(
+      switch (_status(map, field)) {
+        final SuccessfulStatus status => status,
+        UnsuccessfulStatus(:final code) => throw FormatException(
+          '$field.status: not 2xx for a successful response ($code)',
+        ),
+      },
+      created: _optionalString(map['created'], '$field.created'),
+      body: map.containsKey('body')
+          ? decodeResponseBody(map['body'], '$field.body')
+          : const NoBody(),
+      redirects: _redirects(map, field),
+    );
+
+UnsuccessfulResponse _unsuccessful(Map<String, Object?> map, String field) =>
+    UnsuccessfulResponse(
+      switch (_status(map, field)) {
+        final UnsuccessfulStatus status => status,
+        SuccessfulStatus(:final code) => throw FormatException(
+          '$field.status: 2xx for an unsuccessful response ($code)',
+        ),
+      },
+      refusedBecause: _optionalString(
+        map['refusedBecause'],
+        '$field.refusedBecause',
+      ),
+      redirects: _redirects(map, field),
+    );
+
+ResponseStatus _status(Map<String, Object?> map, String field) {
+  final code = _int(map['status'], '$field.status');
+  return ResponseStatus.parse(code) ??
+      (throw FormatException('$field.status: not 100 to 599 ($code)'));
+}
+
+List<RedirectedTo> _redirects(Map<String, Object?> map, String field) =>
+    switch (map['redirects']) {
       null => const [],
       final List<Object?> list => [
         for (final (i, to) in list.indexed)
           decodeRedirectedTo(to, '$field.redirects[$i]'),
       ],
       _ => throw FormatException('$field.redirects: not a list'),
-    },
-  );
-}
+    };

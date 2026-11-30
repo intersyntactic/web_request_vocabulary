@@ -1,5 +1,31 @@
 # Changelog
 
+## 0.2.0
+
+Breaking, wire included.
+
+- A caller writes no headers. `ProposedRequest.headers`,
+  `validatedHeaders`, `isCredentialHeader`, `encodeHeaders` and
+  `decodeHeaders` are gone. `ProposedRequest.body` is a `RequestBody`
+  (text and a `ContentType`), the only header a caller can send. The
+  driver sets `host` and `authorization` itself. `ProposedRequest`'s
+  constructor no longer throws.
+- `GrantedRequest.grantedPathPrefix` is now `GrantedRequest.redirects`, a
+  sealed `RedirectRule`: `FollowsNoRedirect` or `RedirectsStayUnder` an
+  `AddressPrefix`. `GrantedRequest.under` returns null, rather than
+  throwing, when the rule doesn't cover the request. `RedirectRule.follows`
+  decides each hop, and never follows one to another origin, outside the
+  prefix, or carrying a query, fragment or credentials.
+- `RedirectedTo.of`, which stripped a hop's query, is gone: a hop with one
+  is not followed. `RedirectedTo.parse` reads a recorded hop back.
+- `WebResponse` is sealed: `SuccessfulResponse` (a 2xx `SuccessfulStatus`,
+  `created`, `body`) or `UnsuccessfulResponse` (an `UnsuccessfulStatus`,
+  `refusedBecause`). A 3xx not followed is an `UnsuccessfulResponse`.
+  `ResponseStatus.parse` is null outside 100 to 599.
+- `BytesBody` and `WebResponse.redirects` hold unmodifiable copies.
+- Every decoder refuses a key it doesn't expect, so a 0.1 `headers` or
+  `grantedPathPrefix`, or a misspelt field, is refused, never dropped.
+
 ## 0.1.1
 
 - `validatedHeaders`, and so `ProposedRequest`, refuse two header names

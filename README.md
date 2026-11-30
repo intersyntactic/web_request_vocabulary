@@ -3,20 +3,26 @@
 A web request, from proposal to response.
 
 - `ProposedRequest` is a request as a tool or the model proposes it, to an
-  `Origin`. It carries no grant, and its headers are never a credential,
-  which is the sign-in's to add (`validatedHeaders`).
-- `GrantedRequest` is one the airlock granted under a `PathPrefix`, made
-  only by `GrantedRequest.under`, which refuses a prefix that doesn't cover
-  the path.
-- `WebResponse` is the site's answer: its status, what the destination
-  created or why it refused, the body as `BodyToKeep` asked, and every
-  redirect followed, as a `RedirectedTo` with no query or credentials.
+  `Origin`. A caller writes no headers: the only one it can send is its
+  `RequestBody`'s `ContentType`, and the driver sets `host` and
+  `authorization` itself.
+- `GrantedRequest` is one the airlock granted, carrying the `RedirectRule`
+  of the rule that granted it: `FollowsNoRedirect`, or `RedirectsStayUnder`
+  an `AddressPrefix`. It is made only by `GrantedRequest.under`, which is
+  null when the rule doesn't cover the request. `RedirectRule.follows` is
+  the one rule every driver applies to a hop.
+- `WebResponse` is the site's answer: a `SuccessfulResponse` (2xx, what the
+  destination created, the body as `BodyToKeep` asked) or an
+  `UnsuccessfulResponse` (any other status, an unfollowed redirect
+  included, and why in the site's words), with every redirect followed, as
+  a `RedirectedTo` with no query, fragment or credentials.
 - `CarriesOutWebRequests` is the driver interface that carries out a
   `GrantedRequest` and returns an `Outcome<WebResponse>`.
 
 `encodeX` / `decodeX` carry each as JSON. A decode throws a
-`FormatException` naming the field. A proposal read back that claims a
-grant is refused.
+`FormatException` naming the field, and refuses any key it doesn't expect,
+so a proposal claiming a grant, or a field written for an older version, is
+refused and never silently dropped.
 
 It holds types and does nothing. It depends only on other vocabularies
 (`is_outcome_vocabulary`, `is_sign_in_vocabulary`,

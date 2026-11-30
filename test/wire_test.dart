@@ -6,7 +6,45 @@ import 'package:is_web_address_vocabulary/is_web_address_vocabulary.dart';
 import 'package:is_web_request_vocabulary/is_web_request_vocabulary.dart';
 import 'package:test/test.dart';
 
+/// [json] read through a real JSON text, as it crosses a socket.
+Object? _overTheWire(Object? json) => jsonDecode(jsonEncode(json));
+
+/// The encoded map of [json], with [changes] laid over it.
+Map<String, Object?> _with(Object? json, Map<String, Object?> changes) => {
+  ...switch (json) {
+    final Map<String, Object?> map => map,
+    _ => fail('not an object: $json'),
+  },
+  ...changes,
+};
+
+Matcher _formatNaming(String field) => throwsA(
+  isA<FormatException>().having((e) => e.message, 'message', contains(field)),
+);
+
+SuccessfulStatus _successful(int code) => switch (ResponseStatus.parse(code)) {
+  final SuccessfulStatus s => s,
+  _ => fail('$code is not successful'),
+};
+
+UnsuccessfulStatus _unsuccessful(int code) =>
+    switch (ResponseStatus.parse(code)) {
+      final UnsuccessfulStatus s => s,
+      _ => fail('$code is not unsuccessful'),
+    };
+
 void main() {
+  final origin = Origin.parse('https://api.example.com')!;
+  final under = AddressPrefix.of(origin, PathPrefix.parse('/v1/')!);
+  final proposed = ProposedRequest(
+    origin,
+    method: Method.post,
+    path: WebPath.parse('/v1/messages?x=1')!,
+    signIn: SignIn.parse('some-bot'),
+    body: const RequestBody('{"text":"hi"}', ContentType.json),
+    keep: BodyToKeep.text,
+  );
+
   group('Method', () {
     for (final method in Method.values) {
       test('round-trips $method', () {
@@ -19,276 +57,295 @@ void main() {
     });
   });
 
-  group('headers', () {
-    test('round-trips', () {
-      final headers = {'content-type': 'application/json'};
-      expect(decodeHeaders(encodeHeaders(headers)), headers);
-    });
-
-    test('refuses a credential header', () {
-      expect(
-        () => decodeHeaders({'authorization': 'secret'}),
-        throwsFormatException,
+  group('ProposedRequest', () {
+    test('round-trips every field', () {
+      final decoded = decodeProposedRequest(
+        _overTheWire(encodeProposedRequest(proposed)),
       );
+      expect(decoded.origin, proposed.origin);
+      expect(decoded.method, proposed.method);
+      expect(decoded.path, proposed.path);
+      expect(decoded.signIn, proposed.signIn);
+      expect(decoded.body?.text, proposed.body?.text);
+      expect(decoded.body?.contentType, ContentType.json);
+      expect(decoded.keep, proposed.keep);
     });
 
-    test('refuses two names the same ignoring case, naming the field', () {
-      expect(
-        () => decodeHeaders({
-          'content-type': 'application/json',
-          'Content-Type': 'application/x-www-form-urlencoded',
-        }),
-        throwsA(
-          isA<FormatException>().having(
-            (e) => e.message,
-            'message',
-            contains('headers.Content-Type'),
-          ),
-        ),
+    test('round-trips the defaults', () {
+      final decoded = decodeProposedRequest(
+        _overTheWire(encodeProposedRequest(ProposedRequest(origin))),
       );
-    });
-
-    test('a proposal read back with such headers is refused', () {
-      final origin = Origin.parse('https://api.example.com')!;
-      final json = encodeProposedRequest(ProposedRequest(origin));
-      final withRepeat = {
-        ...json!
-            as Map<
-              String,
-              Object?
-            >, // cast-ok: encodeProposedRequest returns a map
-        'headers': {'accept': 'a', 'Accept': 'b'},
-      };
-      expect(() => decodeProposedRequest(withRepeat), throwsFormatException);
-    });
-  });
-
-  group('ProposedRequest and GrantedRequest', () {
-    final origin = Origin.parse('https://api.example.com')!;
-
-    test('round-trips with defaults', () {
-      final request = ProposedRequest(origin);
-      final decoded = decodeProposedRequest(encodeProposedRequest(request));
-      expect(decoded.origin, origin);
       expect(decoded.method, Method.get);
       expect(decoded.path, WebPath.root);
       expect(decoded.signIn, isNull);
-      expect(decoded.headers, isEmpty);
       expect(decoded.body, isNull);
-    });
-
-    test('round-trips every field set', () {
-      final request = ProposedRequest(
-        origin,
-        method: Method.post,
-        path: WebPath.parse('/v3/send')!,
-        signIn: SignIn.parse('some-bot'),
-        headers: const {'content-type': 'application/json'},
-        body: '{}',
-      );
-      final decoded = decodeProposedRequest(encodeProposedRequest(request));
-      expect(decoded.origin, request.origin);
-      expect(decoded.method, request.method);
-      expect(decoded.path, request.path);
-      expect(decoded.signIn, request.signIn);
-      expect(decoded.headers, request.headers);
-      expect(decoded.body, request.body);
       expect(decoded.keep, BodyToKeep.none);
     });
 
-    test('round-trips what to keep of the body', () {
-      for (final keep in BodyToKeep.values) {
-        final decoded = decodeProposedRequest(
-          encodeProposedRequest(ProposedRequest(origin, keep: keep)),
+    test('refuses a 0.1 header map rather than dropping it', () {
+      expect(
+        () => decodeProposedRequest(
+          _with(encodeProposedRequest(proposed), {
+            'headers': {'host': 'evil.example'},
+          }),
+        ),
+        _formatNaming('request.headers'),
+      );
+    });
+
+    test('refuses a proposal that claims a grant', () {
+      expect(
+        () => decodeProposedRequest(
+          _with(encodeProposedRequest(proposed), {
+            'redirects': {'rule': 'none'},
+          }),
+        ),
+        _formatNaming('request.redirects'),
+      );
+    });
+
+    test('refuses a misspelt field', () {
+      expect(
+        () => decodeProposedRequest(
+          _with(encodeProposedRequest(proposed), {'signin': 'some-bot'}),
+        ),
+        _formatNaming('request.signin'),
+      );
+    });
+
+    test('refuses a body whose content type is not a media type', () {
+      expect(
+        () => decodeProposedRequest(
+          _with(encodeProposedRequest(proposed), {
+            'body': {'text': '', 'contentType': 'application/jsön'},
+          }),
+        ),
+        _formatNaming('request.body.contentType'),
+      );
+    });
+
+    test('refuses a body that is a bare string, as 0.1 wrote it', () {
+      expect(
+        () => decodeProposedRequest(
+          _with(encodeProposedRequest(proposed), {'body': 'hi'}),
+        ),
+        _formatNaming('request.body'),
+      );
+    });
+  });
+
+  group('GrantedRequest', () {
+    for (final rule in [const FollowsNoRedirect(), RedirectsStayUnder(under)]) {
+      test('round-trips with ${rule.runtimeType}', () {
+        final granted = GrantedRequest.under(proposed, rule)!;
+        final decoded = decodeGrantedRequest(
+          _overTheWire(encodeGrantedRequest(granted)),
         );
-        expect(decoded.keep, keep);
-      }
-    });
+        expect(decoded.redirects, rule);
+        expect(decoded.proposed.path, proposed.path);
+        expect(decoded.proposed.signIn, proposed.signIn);
+      });
+    }
 
-    test('writes no keep when it keeps nothing, as before', () {
+    test('refuses a grant with no redirect rule', () {
       expect(
-        encodeProposedRequest(ProposedRequest(origin)),
-        isNot(contains('keep')),
+        () => decodeGrantedRequest(encodeProposedRequest(proposed)),
+        _formatNaming('request.redirects'),
       );
     });
 
-    test('a proposal that claims a grant is refused, naming the key', () {
-      expect(
-        () => decodeProposedRequest({
-          'origin': 'https://api.example.com',
-          'path': '/v1.0/drives/d/x',
-          'grantedPathPrefix': '/v1.0/drives/d/',
-        }),
-        throwsA(
-          isA<FormatException>().having(
-            (e) => e.message,
-            'message',
-            contains('request.grantedPathPrefix: a proposal carries no grant'),
-          ),
-        ),
-      );
-    });
-
-    test('a granted request round-trips with its prefix', () {
+    test('refuses a 0.1 grantedPathPrefix', () {
       final granted = GrantedRequest.under(
-        ProposedRequest(
-          origin,
-          method: Method.post,
-          path: WebPath.parse('/v1.0/drives/d/items/i/content')!,
-          signIn: SignIn.parse('some-bot'),
-          body: '{}',
-          keep: BodyToKeep.bytes,
+        proposed,
+        const FollowsNoRedirect(),
+      )!;
+      expect(
+        () => decodeGrantedRequest(
+          _with(encodeGrantedRequest(granted), {'grantedPathPrefix': '/'}),
         ),
-        PathPrefix.parse('/v1.0/drives/d/')!,
+        _formatNaming('request.grantedPathPrefix'),
       );
-      final json = jsonDecode(jsonEncode(encodeGrantedRequest(granted)));
-      expect(json, containsPair('grantedPathPrefix', '/v1.0/drives/d/'));
-      final decoded = decodeGrantedRequest(json);
-      expect(decoded.grantedPathPrefix, granted.grantedPathPrefix);
-      expect(decoded.proposed.path, granted.proposed.path);
-      expect(decoded.proposed.method, Method.post);
-      expect(decoded.proposed.signIn, granted.proposed.signIn);
-      expect(decoded.proposed.body, '{}');
-      expect(decoded.proposed.keep, BodyToKeep.bytes);
     });
 
-    test('a granted request needs a prefix that covers its path', () {
-      Matcher naming(String text) => throwsA(
-        isA<FormatException>().having(
-          (e) => e.message,
-          'message',
-          contains(text),
+    test('refuses a rule that does not cover the request it grants', () {
+      final granted = GrantedRequest.under(
+        proposed,
+        const FollowsNoRedirect(),
+      )!;
+      expect(
+        () => decodeGrantedRequest(
+          _with(encodeGrantedRequest(granted), {
+            'redirects': encodeRedirectRule(
+              RedirectsStayUnder(
+                AddressPrefix.of(origin, PathPrefix.parse('/v2/')!),
+              ),
+            ),
+          }),
         ),
+        _formatNaming('request.redirects'),
       );
+    });
+  });
+
+  group('RedirectRule', () {
+    test('refuses an unknown rule', () {
       expect(
-        () => decodeGrantedRequest({'origin': 'https://api.example.com'}),
-        naming('request.grantedPathPrefix: missing'),
+        () => decodeRedirectRule({'rule': 'match'}),
+        _formatNaming('redirects.rule'),
       );
+    });
+
+    test('refuses "none" carrying a prefix', () {
       expect(
-        () => decodeGrantedRequest({
-          'origin': 'https://api.example.com',
-          'path': '/v1.0/drives/other/x',
-          'grantedPathPrefix': '/v1.0/drives/d/',
+        () => decodeRedirectRule({
+          'rule': 'none',
+          'under': encodeAddressPrefix(under),
         }),
-        naming('request.path: not under request.grantedPathPrefix'),
+        _formatNaming('redirects.under'),
       );
+    });
+
+    test('refuses "stayUnder" with no prefix', () {
       expect(
-        () => decodeGrantedRequest({
-          'origin': 'https://api.example.com',
-          'grantedPathPrefix': '/no-slash',
-        }),
+        () => decodeRedirectRule({'rule': 'stayUnder'}),
+        throwsFormatException,
+      );
+    });
+  });
+
+  group('ResponseBody', () {
+    for (final body in [
+      const NoBody(),
+      const TextBody('﻿hello'),
+      BytesBody(Uint8List.fromList([0, 255, 7])),
+    ]) {
+      test('round-trips ${body.runtimeType}', () {
+        final decoded = decodeResponseBody(
+          _overTheWire(encodeResponseBody(body)),
+        );
+        expect(encodeResponseBody(decoded), encodeResponseBody(body));
+      });
+    }
+
+    test('refuses a field its kind does not carry', () {
+      expect(
+        () => decodeResponseBody({'kind': 'text', 'text': 'a', 'base64': ''}),
         throwsFormatException,
       );
     });
 
-    test('refuses a credential header, naming the field', () {
+    test('refuses bytes that are not base64', () {
       expect(
-        () => decodeProposedRequest({
-          'origin': 'https://api.example.com',
-          'headers': {'authorization': 'secret'},
-        }),
-        throwsA(
-          isA<FormatException>().having(
-            (e) => e.message,
-            'message',
-            contains('request.headers'),
-          ),
-        ),
+        () => decodeResponseBody({'kind': 'bytes', 'base64': '!!'}),
+        _formatNaming('body.base64'),
       );
     });
   });
 
   group('WebResponse', () {
-    test('round-trips a success', () {
-      final response = const WebResponse(status: 201, created: 'abc123');
-      final decoded = decodeWebResponse(encodeWebResponse(response));
-      expect(decoded.status, 201);
-      expect(decoded.created, 'abc123');
-      expect(decoded.refusedBecause, isNull);
-    });
+    final hop = RedirectedTo.parse('https://api.example.com/v1/x')!;
 
-    test('round-trips a failure', () {
-      final response = const WebResponse(
-        status: 400,
-        refusedBecause: 'bad request',
-      );
-      final decoded = decodeWebResponse(encodeWebResponse(response));
-      expect(decoded.status, 400);
-      expect(decoded.created, isNull);
-      expect(decoded.refusedBecause, 'bad request');
-    });
-
-    test('writes no body or redirect when it has none, as before', () {
-      expect(encodeWebResponse(const WebResponse(status: 200)), {
-        'status': 200,
-        'created': null,
-        'refusedBecause': null,
-      });
-      expect(decodeWebResponse({'status': 200}).body, isA<NoBody>());
-    });
-
-    test('round-trips a text body', () {
+    test('round-trips a successful response', () {
       final decoded = decodeWebResponse(
-        encodeWebResponse(
-          const WebResponse(status: 200, body: TextBody('{"value":[]}')),
-        ),
-      );
-      expect((decoded.body as TextBody).text, '{"value":[]}');
-    });
-
-    test('round-trips a bytes body that is not UTF-8', () {
-      final bytes = Uint8List.fromList([0x50, 0x4b, 0x03, 0x04, 0xff, 0x00]);
-      final decoded = decodeWebResponse(
-        encodeWebResponse(WebResponse(status: 200, body: BytesBody(bytes))),
-      );
-      expect((decoded.body as BytesBody).bytes, bytes);
-    });
-
-    test('round-trips every followed redirect, in order', () {
-      final hops = [
-        RedirectedTo.of(Uri.parse('https://tenant.sharepoint.com/download'))!,
-        RedirectedTo.of(Uri.parse('https://cdn.example.net/blob'))!,
-      ];
-      final decoded = decodeWebResponse(
-        encodeWebResponse(WebResponse(status: 200, redirects: hops)),
-      );
-      expect(decoded.redirects, hops);
-    });
-
-    test('reads no redirects as none', () {
-      expect(decodeWebResponse({'status': 200}).redirects, isEmpty);
-    });
-
-    test('refuses a recorded redirect that carries a query, naming it', () {
-      expect(
-        () => decodeWebResponse({
-          'status': 200,
-          'redirects': [
-            'https://tenant.sharepoint.com/download',
-            'https://cdn.example.net/blob?tempauth=secret',
-          ],
-        }),
-        throwsA(
-          isA<FormatException>().having(
-            (e) => e.message,
-            'message',
-            contains('webResponse.redirects[1]'),
+        _overTheWire(
+          encodeWebResponse(
+            SuccessfulResponse(
+              _successful(201),
+              created: 'id-1',
+              body: const TextBody('ok'),
+              redirects: [hop],
+            ),
           ),
         ),
       );
-    });
-  });
-
-  group('RedirectedTo', () {
-    test('drops the query, fragment and credentials', () {
-      final to = RedirectedTo.of(
-        Uri.parse('https://u:p@tenant.sharepoint.com/d.aspx?tempauth=x#f'),
-      )!;
-      expect(to.toString(), 'https://tenant.sharepoint.com/d.aspx');
+      expect(decoded, isA<SuccessfulResponse>());
+      final successful = decoded as SuccessfulResponse; // cast-ok: just checked
+      expect(successful.status.code, 201);
+      expect(successful.created, 'id-1');
+      expect(successful.body, isA<TextBody>());
+      expect(successful.redirects, [hop]);
     });
 
-    test('is null for an address that is not http(s)', () {
-      expect(RedirectedTo.of(Uri.parse('ftp://example.com/f')), isNull);
+    test('round-trips an unfollowed redirect as unsuccessful', () {
+      final decoded = decodeWebResponse(
+        _overTheWire(
+          encodeWebResponse(UnsuccessfulResponse(_unsuccessful(302))),
+        ),
+      );
+      expect(decoded.status.code, 302);
+      expect(decoded, isA<UnsuccessfulResponse>());
+    });
+
+    test('round-trips why a site refused', () {
+      final decoded = decodeWebResponse(
+        _overTheWire(
+          encodeWebResponse(
+            UnsuccessfulResponse(_unsuccessful(403), refusedBecause: 'no'),
+          ),
+        ),
+      );
+      expect(
+        (decoded as UnsuccessfulResponse).refusedBecause,
+        'no',
+      ); // cast-ok: test
+    });
+
+    test('refuses a body on an unsuccessful response', () {
+      expect(
+        () => decodeWebResponse({
+          'outcome': 'unsuccessful',
+          'status': 500,
+          'body': {'kind': 'text', 'text': 'x'},
+        }),
+        _formatNaming('webResponse.body'),
+      );
+    });
+
+    test('refuses refusedBecause on a successful response', () {
+      expect(
+        () => decodeWebResponse({
+          'outcome': 'successful',
+          'status': 200,
+          'refusedBecause': 'x',
+        }),
+        _formatNaming('webResponse.refusedBecause'),
+      );
+    });
+
+    test('refuses a status that does not match the outcome', () {
+      expect(
+        () => decodeWebResponse({'outcome': 'successful', 'status': 500}),
+        _formatNaming('webResponse.status'),
+      );
+      expect(
+        () => decodeWebResponse({'outcome': 'unsuccessful', 'status': 204}),
+        _formatNaming('webResponse.status'),
+      );
+    });
+
+    test('refuses a status outside 100 to 599', () {
+      expect(
+        () => decodeWebResponse({'outcome': 'unsuccessful', 'status': -7}),
+        _formatNaming('webResponse.status'),
+      );
+    });
+
+    test('refuses a 0.1 response with no outcome', () {
+      expect(
+        () => decodeWebResponse({'status': 200}),
+        _formatNaming('webResponse.outcome'),
+      );
+    });
+
+    test('refuses a recorded redirect that carries a query', () {
+      expect(
+        () => decodeWebResponse({
+          'outcome': 'successful',
+          'status': 200,
+          'redirects': ['https://a.example/x?sig=t'],
+        }),
+        _formatNaming('webResponse.redirects[0]'),
+      );
     });
   });
 }

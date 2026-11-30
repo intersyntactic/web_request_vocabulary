@@ -6,7 +6,11 @@ import 'web.dart';
 /// secret and applies it, so the airlock decides a [ProposedRequest]
 /// without ever seeing one.
 ///
-/// A 2xx response's body comes back as [ProposedRequest.keep] asks:
+/// It sends no header of the caller's but the body's content type, and
+/// sets `host` from the request's address and `authorization` from its
+/// sign-in itself.
+///
+/// A [SuccessfulResponse]'s body comes back as [ProposedRequest.keep] asks:
 /// [TextBody] for text, [BytesBody] for bytes, [NoBody] otherwise. A text
 /// body that isn't UTF-8 is [StoppedPartway], never decoded loosely, and a
 /// [TextBody] keeps a leading byte order mark (U+FEFF), as a file read
@@ -14,11 +18,11 @@ import 'web.dart';
 /// is [StoppedPartway], since every byte kept is recorded. Both are
 /// partway, not [NothingRan]: the request was already sent.
 ///
-/// Which redirects it follows is the driver's, and it never sends a
-/// sign-in's secret across to another origin; every hop it followed is
-/// named, in order, in [WebResponse.redirects]. A hop on the request's own
-/// origin that leaves its [GrantedRequest.grantedPathPrefix] is
-/// [StoppedPartway], never followed, since the hops before it were sent.
+/// It follows a redirect only for a [Method.get], and only one
+/// [GrantedRequest.redirects] lets it follow; every hop it followed is
+/// named, in order, in [WebResponse.redirects]. A 3xx it does not follow
+/// is the response, an [UnsuccessfulResponse] carrying that status, and
+/// where it pointed is not recorded.
 abstract interface class CarriesOutWebRequests {
   Future<Outcome<WebResponse>> carryOutWebRequest(GrantedRequest request);
 }

@@ -321,17 +321,22 @@ void main() {
       );
     });
 
-    test('refuses a reason whose site carries a path', () {
+    test('refuses a reason whose site carries a path, without repeating '
+        'the token', () {
       expect(
         () => decodeWebResponse({
           'outcome': 'redirectNotFollowed',
           'status': 302,
           'notFollowed': {
             'why': 'otherOrigin',
-            'to': 'https://a.example/download?sig=t',
+            'to': 'https://a.example/download?sig=SECRET',
           },
         }),
-        _formatNaming('webResponse.notFollowed.to'),
+        throwsA(
+          isA<FormatException>()
+              .having((e) => e.message, 'message', contains('notFollowed.to'))
+              .having((e) => e.toString(), 'text', isNot(contains('SECRET'))),
+        ),
       );
     });
 

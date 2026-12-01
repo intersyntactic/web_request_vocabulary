@@ -340,9 +340,15 @@ RedirectNotFollowed decodeRedirectNotFollowed(
   return RedirectNotFollowed(
     WhyNotFollowed.values.where((w) => w.name == why).firstOrNull ??
         (throw FormatException('$field.why: not a reason ($why)')),
-    to: map['to'] == null ? null : decodeOrigin(map['to'], '$field.to'),
+    to: map['to'] == null ? null : _hopSite(map['to'], '$field.to'),
   );
 }
+
+/// [json] as a hop's site. Its error never repeats [json], which could be a
+/// whole signed address, token and all.
+Origin _hopSite(Object? json, String field) =>
+    Origin.parse(_string(json, field)) ??
+    (throw FormatException('$field: not a bare http(s) site'));
 
 List<RedirectedTo> _redirects(Map<String, Object?> map, String field) =>
     switch (map['redirects']) {

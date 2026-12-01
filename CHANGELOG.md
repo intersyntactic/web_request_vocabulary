@@ -28,6 +28,10 @@ Breaking, wire included.
 - `BytesBody` and `WebResponse.redirects` hold unmodifiable copies.
 - Every decoder refuses a key it doesn't expect, so a 0.1 `headers` or
   `grantedPathPrefix`, or a misspelt field, is refused, never dropped.
+- No decode refusal repeats the value or key it refused: an exception's
+  message reaches logs with readers the logbook doesn't have. Requires
+  `is_web_address_vocabulary` 0.1.3, whose refusals stopped repeating
+  theirs.
 
 ## 0.1.1
 

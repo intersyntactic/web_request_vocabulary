@@ -484,33 +484,55 @@ void main() {
       });
     }
 
-    // is_web_address_vocabulary's decoders repeat their input until 0.1.3
-    // (https://github.com/intersyntactic/web_address_vocabulary/pull/6).
+    // Read through is_web_address_vocabulary, whose refusals stopped
+    // repeating their input in 0.1.3, the floor this package requires.
+    final throughAddressVocabulary = <String, void Function()>{
+      'an origin': () => decodeProposedRequest(
+        _with(encodeProposedRequest(proposed), {'origin': signed}),
+      ),
+      'a path': () => decodeProposedRequest(
+        _with(encodeProposedRequest(proposed), {'path': '/x/$secret#'}),
+      ),
+      "a redirect rule's prefix": () => decodeRedirectRule({
+        'rule': 'stayUnder',
+        'under': {'origin': signed, 'pathPrefix': '/'},
+      }),
+      "a redirect rule's unexpected key": () => decodeRedirectRule({
+        'rule': 'stayUnder',
+        'under': {'origin': 'https://a.example', 'pathPrefix': '/', signed: 1},
+      }),
+    };
+    // is_sign_in_vocabulary's decodeSignIn still repeats its input
+    // (https://github.com/intersyntactic/sign_in_vocabulary/issues/6).
     test(
-      'an origin, a path and a prefix read through the address '
-      'vocabulary',
-      skip: 'until is_web_address_vocabulary 0.1.3',
+      'a sign-in, read through the sign-in vocabulary',
+      skip: 'until sign_in_vocabulary issue 6 is released',
       () {
-        for (final refuse in [
+        expect(
           () => decodeProposedRequest(
-            _with(encodeProposedRequest(proposed), {'origin': signed}),
+            _with(encodeProposedRequest(proposed), {'signIn': 'a b $secret'}),
           ),
-          () => decodeProposedRequest(
-            _with(encodeProposedRequest(proposed), {'path': '/x/$secret#'}),
+          throwsA(
+            isA<FormatException>()
+                .having((e) => e.toString(), 'text', isNot(contains(secret)))
+                .having((e) => e.source, 'source', isNull),
           ),
-        ]) {
-          expect(
-            refuse,
-            throwsA(
-              isA<FormatException>().having(
-                (e) => e.toString(),
-                'text',
-                isNot(contains(secret)),
-              ),
-            ),
-          );
-        }
+        );
       },
     );
+
+    for (final MapEntry(key: what, value: refuse)
+        in throughAddressVocabulary.entries) {
+      test('$what, read through the address vocabulary', () {
+        expect(
+          refuse,
+          throwsA(
+            isA<FormatException>()
+                .having((e) => e.toString(), 'text', isNot(contains(secret)))
+                .having((e) => e.source, 'source', isNull),
+          ),
+        );
+      });
+    }
   });
 }

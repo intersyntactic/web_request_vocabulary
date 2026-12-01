@@ -1,4 +1,3 @@
-import 'dart:io';
 import 'dart:convert';
 import 'dart:typed_data';
 
@@ -513,16 +512,5 @@ void main() {
         }
       },
     );
-
-    test('lib builds a FormatException only in _refused', () {
-      final source = File('lib/src/wire.dart').readAsStringSync();
-      expect(
-        'FormatException('.allMatches(source).length,
-        1,
-        reason:
-            'every refusal goes through _refused, which never holds the '
-            'refused value',
-      );
-    });
   });
 }

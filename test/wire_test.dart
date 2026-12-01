@@ -1,3 +1,4 @@
+import 'dart:io';
 import 'dart:convert';
 import 'dart:typed_data';
 
@@ -20,6 +21,14 @@ Map<String, Object?> _with(Object? json, Map<String, Object?> changes) => {
 
 Matcher _formatNaming(String field) => throwsA(
   isA<FormatException>().having((e) => e.message, 'message', contains(field)),
+);
+
+final _unexpectedKey = throwsA(
+  isA<FormatException>().having(
+    (e) => e.message,
+    'message',
+    contains('carries a key not expected here'),
+  ),
 );
 
 SuccessfulStatus _successful(int code) => switch (ResponseStatus.parse(code)) {
@@ -94,7 +103,7 @@ void main() {
             'headers': {'host': 'evil.example'},
           }),
         ),
-        _formatNaming('request.headers'),
+        _unexpectedKey,
       );
     });
 
@@ -105,7 +114,7 @@ void main() {
             'redirects': {'rule': 'none'},
           }),
         ),
-        _formatNaming('request.redirects'),
+        _unexpectedKey,
       );
     });
 
@@ -114,7 +123,7 @@ void main() {
         () => decodeProposedRequest(
           _with(encodeProposedRequest(proposed), {'signin': 'some-bot'}),
         ),
-        _formatNaming('request.signin'),
+        _unexpectedKey,
       );
     });
 
@@ -168,7 +177,7 @@ void main() {
         () => decodeGrantedRequest(
           _with(encodeGrantedRequest(granted), {'grantedPathPrefix': '/'}),
         ),
-        _formatNaming('request.grantedPathPrefix'),
+        _unexpectedKey,
       );
     });
 
@@ -376,7 +385,7 @@ void main() {
           'status': 500,
           'body': {'kind': 'text', 'text': 'x'},
         }),
-        _formatNaming('webResponse.body'),
+        _unexpectedKey,
       );
     });
 
@@ -387,7 +396,7 @@ void main() {
           'status': 200,
           'refusedBecause': 'x',
         }),
-        _formatNaming('webResponse.refusedBecause'),
+        _unexpectedKey,
       );
     });
 
@@ -424,6 +433,95 @@ void main() {
           'redirects': ['https://a.example/x?sig=t'],
         }),
         _formatNaming('webResponse.redirects[0]'),
+      );
+    });
+  });
+
+  group('a refusal never repeats what it refused', () {
+    const secret = 'SECRET';
+    const signed = 'https://a.example/download?sig=$secret';
+    final granted = encodeGrantedRequest(
+      GrantedRequest.under(proposed, const FollowsNoRedirect())!,
+    );
+    // Each refused value carries the secret, as a value or as a key.
+    final refusals = <String, void Function()>{
+      'an unexpected key': () => decodeProposedRequest(
+        _with(encodeProposedRequest(proposed), {secret: 1}),
+      ),
+      'a method': () => decodeMethod(secret),
+      'a media type': () => decodeContentType('text/$secret\n'),
+      'a body to keep': () => decodeBodyToKeep(secret),
+      'a redirect rule': () => decodeRedirectRule({'rule': secret}),
+      'a body kind': () => decodeResponseBody({'kind': secret}),
+      'base64': () => decodeResponseBody({'kind': 'bytes', 'base64': secret}),
+      'a recorded redirect': () => decodeRedirectedTo(signed),
+      'an outcome': () => decodeWebResponse({'outcome': secret, 'status': 1}),
+      'a reason': () => decodeRedirectNotFollowed({'why': secret}),
+      'a hop site': () =>
+          decodeRedirectNotFollowed({'why': 'otherOrigin', 'to': signed}),
+      'a grant that does not cover': () => decodeGrantedRequest(
+        _with(granted, {
+          'redirects': encodeRedirectRule(
+            RedirectsStayUnder(
+              AddressPrefix.of(
+                Origin.parse('https://$secret.example')!,
+                PathPrefix.parse('/')!,
+              ),
+            ),
+          ),
+        }),
+      ),
+    };
+    for (final MapEntry(key: what, value: refuse) in refusals.entries) {
+      test(what, () {
+        expect(
+          refuse,
+          throwsA(
+            isA<FormatException>()
+                .having((e) => e.toString(), 'text', isNot(contains(secret)))
+                .having((e) => e.source, 'source', isNull),
+          ),
+        );
+      });
+    }
+
+    // is_web_address_vocabulary's decoders repeat their input until 0.1.3
+    // (https://github.com/intersyntactic/web_address_vocabulary/pull/6).
+    test(
+      'an origin, a path and a prefix read through the address '
+      'vocabulary',
+      skip: 'until is_web_address_vocabulary 0.1.3',
+      () {
+        for (final refuse in [
+          () => decodeProposedRequest(
+            _with(encodeProposedRequest(proposed), {'origin': signed}),
+          ),
+          () => decodeProposedRequest(
+            _with(encodeProposedRequest(proposed), {'path': '/x/$secret#'}),
+          ),
+        ]) {
+          expect(
+            refuse,
+            throwsA(
+              isA<FormatException>().having(
+                (e) => e.toString(),
+                'text',
+                isNot(contains(secret)),
+              ),
+            ),
+          );
+        }
+      },
+    );
+
+    test('lib builds a FormatException only in _refused', () {
+      final source = File('lib/src/wire.dart').readAsStringSync();
+      expect(
+        'FormatException('.allMatches(source).length,
+        1,
+        reason:
+            'every refusal goes through _refused, which never holds the '
+            'refused value',
       );
     });
   });

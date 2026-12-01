@@ -276,7 +276,8 @@ WebResponse decodeWebResponse(Object? json, [String field = 'webResponse']) {
 
 SuccessfulResponse _successful(Map<String, Object?> map, String field) =>
     SuccessfulResponse(
-      _status<SuccessfulStatus>(map, field, '2xx'),
+      _status<SuccessfulStatus>(map, field) ??
+          _refused('$field.status', 'not 2xx'),
       created: _optionalString(map['created'], '$field.created'),
       body: map.containsKey('body')
           ? decodeResponseBody(map['body'], '$field.body')
@@ -288,14 +289,15 @@ RedirectNotFollowedResponse _notFollowed(
   Map<String, Object?> map,
   String field,
 ) => RedirectNotFollowedResponse(
-  _status<RedirectStatus>(map, field, '3xx'),
+  _status<RedirectStatus>(map, field) ?? _refused('$field.status', 'not 3xx'),
   decodeRedirectNotFollowed(map['notFollowed'], '$field.notFollowed'),
   redirects: _redirects(map, field),
 );
 
 UnsuccessfulResponse _unsuccessful(Map<String, Object?> map, String field) =>
     UnsuccessfulResponse(
-      _status<UnsuccessfulStatus>(map, field, '1xx, 4xx or 5xx'),
+      _status<UnsuccessfulStatus>(map, field) ??
+          _refused('$field.status', 'not 1xx, 4xx or 5xx'),
       refusedBecause: _optionalString(
         map['refusedBecause'],
         '$field.refusedBecause',
@@ -303,19 +305,16 @@ UnsuccessfulResponse _unsuccessful(Map<String, Object?> map, String field) =>
       redirects: _redirects(map, field),
     );
 
-/// The status in [map], or a refusal when it is not a [S], the [range] its
-/// outcome allows.
-S _status<S extends ResponseStatus>(
-  Map<String, Object?> map,
-  String field,
-  String range,
-) => switch (ResponseStatus.parse(_int(map['status'], '$field.status'))) {
-  final S status => status,
-  SuccessfulStatus() ||
-  RedirectStatus() ||
-  UnsuccessfulStatus() ||
-  null => _refused('$field.status', 'not $range'),
-};
+/// The status in [map] when it is a [S], the range its outcome allows, or
+/// null.
+S? _status<S extends ResponseStatus>(Map<String, Object?> map, String field) =>
+    switch (ResponseStatus.parse(_int(map['status'], '$field.status'))) {
+      final S status => status,
+      SuccessfulStatus() ||
+      RedirectStatus() ||
+      UnsuccessfulStatus() ||
+      null => null,
+    };
 
 // RedirectNotFollowed
 

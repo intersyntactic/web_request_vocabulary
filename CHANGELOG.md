@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.2.1
+
+- Depends on `is_outcome_vocabulary` ^0.2.0, so `CarriesOutWebRequests`
+  returns 0.2's `Outcome`. Its JSON is unchanged and nothing here changed
+  shape, so 0.2.0 and 0.2.1 read each other. A program still on
+  `is_outcome_vocabulary` 0.1 resolves 0.2.0.
+
 ## 0.2.0
 
 Breaking, wire included.

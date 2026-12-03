@@ -21,8 +21,10 @@ both on the wire.
   reach the local network.
 - `isLocalNetworkAddress(rawAddress)` is true for 0.0.0.0/8, 10.0.0.0/8,
   100.64.0.0/10, 127.0.0.0/8, 169.254.0.0/16, 172.16.0.0/12,
-  192.168.0.0/16, ::, ::1, fe80::/10, fc00::/7, any of the IPv4 ones as
-  ::ffff:a.b.c.d, and any address that isn't 4 or 16 bytes.
+  192.168.0.0/16, ::, ::1, fe80::/10, fec0::/10, fc00::/7,
+  64:ff9b:1::/48, any of the IPv4 ones written as ::ffff:a.b.c.d or
+  through well-known NAT64 as 64:ff9b::a.b.c.d, and any address that
+  isn't 4 or 16 bytes.
 
 ## 0.2.1
 

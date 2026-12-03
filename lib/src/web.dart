@@ -326,8 +326,11 @@ final class RedirectsToAnyPublicSite extends _FollowingRule {
 /// (0.0.0.0/8, ::), loopback (127.0.0.0/8, ::1), private (10.0.0.0/8,
 /// 172.16.0.0/12, 192.168.0.0/16), shared (100.64.0.0/10, which a tailnet
 /// uses), link-local (169.254.0.0/16, which holds cloud metadata at
-/// 169.254.169.254, and fe80::/10), unique-local (fc00::/7), or any of
-/// those written inside IPv6 as ::ffff:a.b.c.d. Any other length is
+/// 169.254.169.254, and fe80::/10), site-local (fec0::/10, deprecated but
+/// still routed inside some sites), unique-local (fc00::/7), local-use
+/// NAT64 (64:ff9b:1::/48), or any of the IPv4 ones written inside IPv6 as
+/// ::ffff:a.b.c.d or through well-known NAT64 as 64:ff9b::a.b.c.d, which a
+/// NAT64 gateway turns back into that IPv4 address. Any other length is
 /// treated as local, so an address it can't read is never connected to.
 bool isLocalNetworkAddress(List<int> rawAddress) {
   if (rawAddress.length == 16) {
@@ -336,10 +339,20 @@ bool isLocalNetworkAddress(List<int> rawAddress) {
         rawAddress[10] == 0xff &&
         rawAddress[11] == 0xff;
     if (mappedFromIPv4) return isLocalNetworkAddress(rawAddress.sublist(12));
+    final nat64 =
+        rawAddress[0] == 0x00 &&
+        rawAddress[1] == 0x64 &&
+        rawAddress[2] == 0xff &&
+        rawAddress[3] == 0x9b;
+    if (nat64 && rawAddress.sublist(4, 12).every((b) => b == 0)) {
+      return isLocalNetworkAddress(rawAddress.sublist(12));
+    }
+    if (nat64 && rawAddress[4] == 0x00 && rawAddress[5] == 0x01) return true;
     final unspecifiedOrLoopback =
         rawAddress.take(15).every((b) => b == 0) && rawAddress[15] <= 1;
     return unspecifiedOrLoopback ||
         (rawAddress[0] == 0xfe && rawAddress[1] & 0xc0 == 0x80) ||
+        (rawAddress[0] == 0xfe && rawAddress[1] & 0xc0 == 0xc0) ||
         rawAddress[0] & 0xfe == 0xfc;
   }
   if (rawAddress.length != 4) return true;

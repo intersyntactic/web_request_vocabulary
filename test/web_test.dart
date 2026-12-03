@@ -452,6 +452,11 @@ void main() {
           isTrue,
           reason: 'written inside IPv6',
         );
+        expect(
+          isLocalNetworkAddress(Uri.parseIPv6Address('64:ff9b::$address')),
+          isTrue,
+          reason: 'through well-known NAT64',
+        );
       });
     }
 
@@ -478,6 +483,11 @@ void main() {
           isFalse,
           reason: 'written inside IPv6',
         );
+        expect(
+          isLocalNetworkAddress(Uri.parseIPv6Address('64:ff9b::$address')),
+          isFalse,
+          reason: 'through well-known NAT64',
+        );
       });
     }
 
@@ -488,6 +498,10 @@ void main() {
       'febf:ffff:ffff:ffff:ffff:ffff:ffff:ffff',
       'fc00::',
       'fdff:ffff:ffff:ffff:ffff:ffff:ffff:ffff',
+      'fec0::',
+      'feff:ffff:ffff:ffff:ffff:ffff:ffff:ffff',
+      '64:ff9b:1::',
+      '64:ff9b:1:ffff:ffff:ffff:ffff:ffff',
     ]) {
       test('refuses $address', () {
         expect(isLocalNetworkAddress(Uri.parseIPv6Address(address)), isTrue);
@@ -497,8 +511,10 @@ void main() {
     for (final address in [
       '::2',
       'fe7f:ffff:ffff:ffff:ffff:ffff:ffff:ffff',
-      'fec0::',
       'fbff:ffff:ffff:ffff:ffff:ffff:ffff:ffff',
+      '64:ff9b:2::',
+      '64:ff9b:0:1::a00:1',
+      '64:ff9a::a00:1',
       'fe00::',
       '2001:4860:4860::8888',
       '::fffe:a00:1',

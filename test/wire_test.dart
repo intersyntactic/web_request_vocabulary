@@ -541,6 +541,13 @@ void main() {
       'a reason': () => decodeRedirectNotFollowed({'why': secret}),
       'a hop site': () =>
           decodeRedirectNotFollowed({'why': 'otherOrigin', 'to': signed}),
+      'a recorded redirect whose port is too large': () => decodeRedirectedTo(
+        'https://a.example:99999999999999999999999999/$secret',
+      ),
+      'a hop site whose port is too large': () => decodeRedirectNotFollowed({
+        'why': 'otherOrigin',
+        'to': 'https://$secret.example:99999999999999999999999999',
+      }),
       'a grant that does not cover': () => decodeGrantedRequest(
         _with(granted, {
           'redirects': encodeRedirectRule(

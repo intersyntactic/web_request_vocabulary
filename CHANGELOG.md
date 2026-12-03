@@ -24,7 +24,10 @@ Breaking, wire included.
   how many were already followed: `FollowRedirect` (what to fetch, what to
   record, and whether the sign-in goes), or `RedirectNotFollowed` with a
   `WhyNotFollowed`. No rule follows a hop for a method other than GET, or
-  past its own count.
+  past its own count. What to fetch is a `HopToFetch`: its `uri` is the
+  whole address, and its `toString` is the bare site, so writing it into a
+  log or an error writes no token. A hop whose port is too large to be one
+  is `notAWebAddress`, never a throw.
   `RedirectsStayUnder` follows up to `mostFollowed` (3) hops, never to
   another origin, outside the prefix, to a path it can't check, or
   carrying a query, fragment or credentials.

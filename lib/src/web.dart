@@ -129,9 +129,6 @@ final class ProposedRequest {
 sealed class RedirectRule {
   const RedirectRule();
 
-  /// The most redirects this rule follows for one request.
-  int get _mostFollowed;
-
   /// Whether the driver may follow a redirect to [hop], the absolute
   /// address it points to, for a request sent with [method], having
   /// already followed [alreadyFollowed]: a [FollowRedirect] saying what to
@@ -147,33 +144,26 @@ sealed class RedirectRule {
     if (origin == null) {
       return const RedirectNotFollowed(WhyNotFollowed.notAWebAddress);
     }
-    if (this case FollowsNoRedirect()) {
+    final rule = switch (this) {
+      FollowsNoRedirect() => null,
+      final _FollowingRule rule => rule,
+    };
+    if (rule == null) {
       return RedirectNotFollowed(WhyNotFollowed.noRedirectGranted, to: origin);
     }
     if (method != Method.get) {
       return RedirectNotFollowed(WhyNotFollowed.notAGet, to: origin);
     }
-    if (alreadyFollowed < 0 || alreadyFollowed >= _mostFollowed) {
+    if (alreadyFollowed < 0 || alreadyFollowed >= rule._mostFollowed) {
       return RedirectNotFollowed(WhyNotFollowed.tooManyRedirects, to: origin);
     }
-    return _decide(hop, origin);
+    return rule._decide(hop, origin);
   }
-
-  /// Whether this rule follows [hop], on [origin], once [decide] has
-  /// checked what every rule checks.
-  RedirectDecision _decide(Uri hop, Origin origin);
 }
 
 /// Follows no redirect: a 3xx answer is the response.
 final class FollowsNoRedirect extends RedirectRule {
   const FollowsNoRedirect();
-
-  @override
-  int get _mostFollowed => 0;
-
-  @override
-  RedirectDecision _decide(Uri hop, Origin origin) =>
-      RedirectNotFollowed(WhyNotFollowed.noRedirectGranted, to: origin);
 
   @override
   bool operator ==(Object other) => other is FollowsNoRedirect;
@@ -182,11 +172,23 @@ final class FollowsNoRedirect extends RedirectRule {
   int get hashCode => (FollowsNoRedirect).hashCode;
 }
 
+/// A rule that follows some redirects: its own count, and its own check of
+/// a hop once [RedirectRule.decide] has checked what every rule checks.
+sealed class _FollowingRule extends RedirectRule {
+  const _FollowingRule();
+
+  /// The most redirects this rule follows for one request.
+  int get _mostFollowed;
+
+  /// Whether this rule follows [hop], on [origin].
+  RedirectDecision _decide(Uri hop, Origin origin);
+}
+
 /// Follows up to [mostFollowed] redirects, each only to an address [under]
 /// covers, with no query, fragment or credentials, since a signed address
 /// carries its token there and the hop is recorded. A hop can never leave
 /// [under]'s origin.
-final class RedirectsStayUnder extends RedirectRule {
+final class RedirectsStayUnder extends _FollowingRule {
   const RedirectsStayUnder(this.under);
 
   /// The most redirects a request follows under one prefix.
@@ -216,7 +218,11 @@ final class RedirectsStayUnder extends RedirectRule {
     if (!under.pathPrefix.covers(path)) {
       return RedirectNotFollowed(WhyNotFollowed.outsidePrefix, to: origin);
     }
-    return FollowRedirect._(fetch: hop, record: to, sendsSignIn: true);
+    return FollowRedirect._(
+      fetch: HopToFetch._(hop, origin),
+      record: to,
+      sendsSignIn: true,
+    );
   }
 
   @override
@@ -233,7 +239,7 @@ final class RedirectsStayUnder extends RedirectRule {
 /// site, since its query holds the token and its path can name a person.
 /// The one rule that follows a hop with a query, so [to] is always https:
 /// over http the token would cross the network readable.
-final class RedirectsTo extends RedirectRule {
+final class RedirectsTo extends _FollowingRule {
   const RedirectsTo._(this.to);
 
   /// Redirects to [to], or null unless [to] is https.
@@ -257,7 +263,7 @@ final class RedirectsTo extends RedirectRule {
       );
     }
     return FollowRedirect._(
-      fetch: hop,
+      fetch: HopToFetch._(hop, origin),
       record: RedirectedTo._(origin.value),
       sendsSignIn: false,
     );
@@ -273,9 +279,24 @@ final class RedirectsTo extends RedirectRule {
 /// [hop]'s http(s) site, or null when it is not an absolute http(s)
 /// address. A site carries no query or credentials, so it is safe to record
 /// whatever the hop carried.
-Origin? _originOf(Uri hop) => Origin.parse(
-  Uri(scheme: hop.scheme, host: hop.host, port: hop.port).toString(),
-);
+Origin? _originOf(Uri hop) {
+  final port = _portOf(hop);
+  if (port == null) return null;
+  return Origin.parse(
+    Uri(scheme: hop.scheme, host: hop.host, port: port).toString(),
+  );
+}
+
+/// [uri]'s port, or null when it is too large to be one. [Uri.tryParse]
+/// accepts such a port and [Uri.port] then throws, repeating the whole
+/// address in its message.
+int? _portOf(Uri uri) {
+  try {
+    return uri.port;
+  } on FormatException {
+    return null;
+  }
+}
 
 /// What a driver does with one redirect: [FollowRedirect] or
 /// [RedirectNotFollowed].
@@ -293,12 +314,23 @@ final class FollowRedirect extends RedirectDecision {
     required this.sendsSignIn,
   });
 
-  /// The whole address, query and all. It can carry a signed address's
-  /// token, so it is sent and never written down: not in a log, an error
-  /// or the logbook. [record] is what may be.
-  final Uri fetch;
+  final HopToFetch fetch;
   final RedirectedTo record;
   final bool sendsSignIn;
+}
+
+/// The address a driver fetches for a followed redirect, which can carry a
+/// signed address's token in its query. Its [toString] is the bare site, so
+/// writing it into a log or an error writes no token; [uri] is the whole
+/// address, to send and never to write down.
+final class HopToFetch {
+  const HopToFetch._(this.uri, this._site);
+
+  final Uri uri;
+  final Origin _site;
+
+  @override
+  String toString() => _site.toString();
 }
 
 /// Why a driver did not follow a redirect.
@@ -428,9 +460,7 @@ final class RedirectedTo {
         uri.userInfo.isNotEmpty) {
       return null;
     }
-    final site = Origin.parse(
-      Uri(scheme: uri.scheme, host: uri.host, port: uri.port).toString(),
-    );
+    final site = _originOf(uri);
     if (site == null) return null;
     return RedirectedTo._(site.value.replace(path: uri.path));
   }

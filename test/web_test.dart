@@ -119,7 +119,7 @@ void main() {
         final FollowRedirect follow => follow,
         RedirectNotFollowed(:final why) => fail('not followed: $why'),
       };
-      expect(follow.fetch.toString(), address);
+      expect(follow.fetch.uri.toString(), address);
       expect(follow.record.toString(), address);
       expect(follow.sendsSignIn, isTrue);
     });
@@ -228,7 +228,12 @@ void main() {
         final FollowRedirect follow => follow,
         RedirectNotFollowed(:final why) => fail('not followed: $why'),
       };
-      expect(follow.fetch.toString(), signed);
+      expect(follow.fetch.uri.toString(), signed);
+      expect(
+        'fetching ${follow.fetch} failed',
+        'fetching https://tenant.sharepoint.example failed',
+        reason: 'written into a log or an error, the hop shows no token',
+      );
       expect(follow.sendsSignIn, isFalse);
       expect(follow.record.toString(), 'https://tenant.sharepoint.example');
       expect(follow.record.toString(), isNot(contains('SECRET')));
@@ -325,6 +330,23 @@ void main() {
         'https://tenant.sharepoint.example/x?tempauth=t',
       ),
     ];
+
+    for (final rule in [
+      const FollowsNoRedirect(),
+      for (final (r, _) in rules) r,
+    ]) {
+      test('${rule.runtimeType} answers, not throws, for a port too large to '
+          'be one', () {
+        expect(
+          rule.decide(
+            Uri.parse('https://a.example:99999999999999999999999999/x?t=1'),
+            method: Method.get,
+            alreadyFollowed: 0,
+          ),
+          const RedirectNotFollowed(WhyNotFollowed.notAWebAddress),
+        );
+      });
+    }
 
     for (final (rule, hop) in rules) {
       for (final method in Method.values.where((m) => m != Method.get)) {

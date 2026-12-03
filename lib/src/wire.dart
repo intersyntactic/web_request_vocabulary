@@ -362,9 +362,23 @@ RedirectNotFollowed decodeRedirectNotFollowed(
         _refused('$field.why', 'not a reason'),
     to: map['to'] == null
         ? null
-        : Origin.parse(_string(map['to'], '$field.to')) ??
+        : _bareSite(_string(map['to'], '$field.to')) ??
               _refused('$field.to', 'not a bare http(s) site'),
   );
+}
+
+/// [raw] as a bare http(s) site, or null. The port is read first: a port too
+/// large to be an int parses, and then [Uri.port] (which [Origin.parse]
+/// reads) throws, repeating [raw] in its message.
+Origin? _bareSite(String raw) {
+  final uri = Uri.tryParse(raw);
+  if (uri == null) return null;
+  try {
+    uri.port;
+  } on FormatException {
+    return null;
+  }
+  return Origin.parse(raw);
 }
 
 List<RedirectedTo> _redirects(Map<String, Object?> map, String field) =>

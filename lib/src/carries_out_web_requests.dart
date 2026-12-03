@@ -34,9 +34,14 @@ import 'web.dart';
 /// with no `done`: no [WebResponse] case is a 3xx that was followed, and
 /// since only a GET follows, nothing done at the origin is left unknown.
 ///
-/// An [UnsuccessfulResponse] from a hop fetched with no sign-in carries no
-/// [UnsuccessfulResponse.refusedBecause]: that hop's address is its
-/// permission, and a site's error can repeat the address it was asked for.
+/// A hop fetched with no sign-in is answered by a site that isn't the
+/// sign-in's API. An [UnsuccessfulResponse] from it carries no
+/// [UnsuccessfulResponse.refusedBecause], and the driver writes its error
+/// body nowhere else: that hop's address is its permission, and a site's
+/// error can repeat the address it was asked for. A [SuccessfulResponse]
+/// from it carries no [SuccessfulResponse.created], since where a reply
+/// names what was created is the sign-in's API's own format, and a
+/// downloaded file that happens to match it created nothing.
 abstract interface class CarriesOutWebRequests {
   Future<Outcome<WebResponse>> carryOutWebRequest(GrantedRequest request);
 }

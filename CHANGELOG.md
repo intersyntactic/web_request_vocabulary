@@ -44,8 +44,9 @@ Breaking, wire included.
   `created`, `body`), `RedirectNotFollowedResponse` (a 3xx
   `RedirectStatus` and the driver's `RedirectNotFollowed`, which records
   only the hop's site) or `UnsuccessfulResponse` (a 1xx, 4xx or 5xx
-  `UnsuccessfulStatus`, `refusedBecause` in the site's words, never kept
-  from a hop fetched with no sign-in, whose address is its permission).
+  `UnsuccessfulStatus`, `refusedBecause` in the site's words). From a hop
+  fetched with no sign-in, whose address is its permission, a driver keeps
+  no `refusedBecause` and no `created`.
   `ResponseStatus.parse` is null outside 100 to 599.
 - `BytesBody` and `WebResponse.redirects` hold unmodifiable copies.
 - Every decoder refuses a key it doesn't expect, so a 0.1 `headers` or

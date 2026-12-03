@@ -158,18 +158,24 @@ Object? encodeRedirectRule(RedirectRule rule) => switch (rule) {
     'rule': 'stayUnder',
     'under': encodeAddressPrefix(under),
   },
+  RedirectsTo(:final to) => {'rule': 'to', 'to': encodeOrigin(to)},
 };
 
 RedirectRule decodeRedirectRule(Object? json, [String field = 'redirects']) {
-  final map = _object(json, field, const {'rule', 'under'});
+  final map = _object(json, field, const {'rule', 'under', 'to'});
   // wire-ok: this is the wire; decodeX pairs with encodeX above
   return switch (map['rule']) {
-    'none' when !map.containsKey('under') => const FollowsNoRedirect(),
-    'none' => _refused('$field.under', 'not expected with rule "none"'),
-    'stayUnder' => RedirectsStayUnder(
+    'none' when map.length == 1 => const FollowsNoRedirect(),
+    'stayUnder' when !map.containsKey('to') => RedirectsStayUnder(
       decodeAddressPrefix(map['under'], '$field.under'),
     ),
-    _ => _refused('$field.rule', 'not "none" or "stayUnder"'),
+    'to' when !map.containsKey('under') => RedirectsTo(
+      decodeOrigin(map['to'], '$field.to'),
+    ),
+    'none' ||
+    'stayUnder' ||
+    'to' => _refused(field, 'carries a field its rule does not'),
+    _ => _refused('$field.rule', 'not "none", "stayUnder" or "to"'),
   };
 }
 

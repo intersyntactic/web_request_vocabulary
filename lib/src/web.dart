@@ -95,9 +95,10 @@ sealed class RedirectRule {
   const RedirectRule();
 
   /// Whether the driver may follow a redirect to [hop], the absolute
-  /// address it points to: a [FollowRedirect] naming the hop to record, or
-  /// a [RedirectNotFollowed] saying why not.
-  RedirectDecision decide(Uri hop);
+  /// address it points to, having already followed [alreadyFollowed]: a
+  /// [FollowRedirect] saying what to fetch and record, or a
+  /// [RedirectNotFollowed] saying why not.
+  RedirectDecision decide(Uri hop, {required int alreadyFollowed});
 }
 
 /// Follows no redirect: a 3xx answer is the response.
@@ -105,7 +106,7 @@ final class FollowsNoRedirect extends RedirectRule {
   const FollowsNoRedirect();
 
   @override
-  RedirectDecision decide(Uri hop) =>
+  RedirectDecision decide(Uri hop, {required int alreadyFollowed}) =>
       RedirectNotFollowed(WhyNotFollowed.noRedirectGranted, to: _originOf(hop));
 
   @override
@@ -124,7 +125,7 @@ final class RedirectsStayUnder extends RedirectRule {
   final AddressPrefix under;
 
   @override
-  RedirectDecision decide(Uri hop) {
+  RedirectDecision decide(Uri hop, {required int alreadyFollowed}) {
     final origin = _originOf(hop);
     if (origin == null) {
       return const RedirectNotFollowed(WhyNotFollowed.notAWebAddress);
@@ -143,7 +144,7 @@ final class RedirectsStayUnder extends RedirectRule {
     if (path == null || to == null || !under.pathPrefix.covers(path)) {
       return RedirectNotFollowed(WhyNotFollowed.outsidePrefix, to: origin);
     }
-    return FollowRedirect._(to);
+    return FollowRedirect._(fetch: hop, record: to, sendsSignIn: true);
   }
 
   @override
@@ -152,6 +153,48 @@ final class RedirectsStayUnder extends RedirectRule {
 
   @override
   int get hashCode => under.hashCode;
+}
+
+/// Follows exactly one redirect, the first, to [to], another site that
+/// serves a signed download: the address carries its own permission in its
+/// query, so the hop is fetched with no sign-in, and recorded as the bare
+/// site, since its query holds the token and its path can name a person.
+/// The one rule that follows a hop with a query.
+final class RedirectsTo extends RedirectRule {
+  const RedirectsTo(this.to);
+
+  final Origin to;
+
+  @override
+  RedirectDecision decide(Uri hop, {required int alreadyFollowed}) {
+    final origin = _originOf(hop);
+    if (origin == null) {
+      return const RedirectNotFollowed(WhyNotFollowed.notAWebAddress);
+    }
+    if (alreadyFollowed > 0) {
+      return RedirectNotFollowed(WhyNotFollowed.tooManyRedirects, to: origin);
+    }
+    if (origin != to) {
+      return RedirectNotFollowed(WhyNotFollowed.otherOrigin, to: origin);
+    }
+    if (hop.hasFragment || hop.userInfo.isNotEmpty) {
+      return RedirectNotFollowed(
+        WhyNotFollowed.carriesQueryFragmentOrCredentials,
+        to: origin,
+      );
+    }
+    return FollowRedirect._(
+      fetch: hop,
+      record: RedirectedTo._(origin.value),
+      sendsSignIn: false,
+    );
+  }
+
+  @override
+  bool operator ==(Object other) => other is RedirectsTo && other.to == to;
+
+  @override
+  int get hashCode => to.hashCode;
 }
 
 /// [hop]'s http(s) site, or null when it is not an absolute http(s)
@@ -167,12 +210,22 @@ sealed class RedirectDecision {
   const RedirectDecision();
 }
 
-/// Follow the redirect, recording it as [to]. Made only by
+/// Follow the redirect: request [fetch], with the request's sign-in only
+/// when [sendsSignIn], and record it as [record]. Made only by
 /// [RedirectRule.decide].
 final class FollowRedirect extends RedirectDecision {
-  const FollowRedirect._(this.to);
+  const FollowRedirect._({
+    required this.fetch,
+    required this.record,
+    required this.sendsSignIn,
+  });
 
-  final RedirectedTo to;
+  /// The whole address, query and all. It can carry a signed address's
+  /// token, so it is sent and never written down: not in a log, an error
+  /// or the logbook. [record] is what may be.
+  final Uri fetch;
+  final RedirectedTo record;
+  final bool sendsSignIn;
 }
 
 /// Why a driver did not follow a redirect.
@@ -234,7 +287,9 @@ final class GrantedRequest {
   const GrantedRequest._(this.proposed, this.redirects);
 
   /// [proposed], granted to follow [redirects], or null when [redirects]
-  /// stays under a prefix that doesn't cover [proposed] itself.
+  /// stays under a prefix that doesn't cover [proposed] itself, or
+  /// redirects to [proposed]'s own origin, where a hop without its sign-in
+  /// would escape what a prefix confines.
   static GrantedRequest? under(
     ProposedRequest proposed,
     RedirectRule redirects,
@@ -242,8 +297,10 @@ final class GrantedRequest {
     RedirectsStayUnder(:final under)
         when !under.covers(proposed.origin, proposed.path) =>
       null,
+    RedirectsTo(:final to) when to == proposed.origin => null,
     FollowsNoRedirect() ||
-    RedirectsStayUnder() => GrantedRequest._(proposed, redirects),
+    RedirectsStayUnder() ||
+    RedirectsTo() => GrantedRequest._(proposed, redirects),
   };
 
   final ProposedRequest proposed;

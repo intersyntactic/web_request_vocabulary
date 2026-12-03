@@ -96,6 +96,7 @@ void main() {
       expect(
         const FollowsNoRedirect().decide(
           Uri.parse('https://graph.example.com/v1.0/drives/d/x?t=1'),
+          alreadyFollowed: 0,
         ),
         RedirectNotFollowed(WhyNotFollowed.noRedirectGranted, to: origin),
       );
@@ -106,13 +107,19 @@ void main() {
     final rule = RedirectsStayUnder(drive);
     final sharepoint = Origin.parse('https://tenant.sharepoint.example')!;
 
-    test('follows a hop under its prefix, recorded as it was', () {
-      expect(switch (rule.decide(
-        Uri.parse('https://graph.example.com/v1.0/drives/d/x'),
+    test('follows a hop under its prefix with the sign-in, recorded as it '
+        'was', () {
+      const address = 'https://graph.example.com/v1.0/drives/d/x';
+      final follow = switch (rule.decide(
+        Uri.parse(address),
+        alreadyFollowed: 2,
       )) {
-        FollowRedirect(:final to) => to.toString(),
+        final FollowRedirect follow => follow,
         RedirectNotFollowed(:final why) => fail('not followed: $why'),
-      }, 'https://graph.example.com/v1.0/drives/d/x');
+      };
+      expect(follow.fetch.toString(), address);
+      expect(follow.record.toString(), address);
+      expect(follow.sendsSignIn, isTrue);
     });
 
     const outsidePrefix = WhyNotFollowed.outsidePrefix;
@@ -193,9 +200,106 @@ void main() {
       ),
     ]) {
       test('does not follow $what, saying why', () {
-        expect(rule.decide(Uri.parse(hop)), RedirectNotFollowed(why, to: to));
+        expect(
+          rule.decide(Uri.parse(hop), alreadyFollowed: 0),
+          RedirectNotFollowed(why, to: to),
+        );
       });
     }
+  });
+
+  group('RedirectsTo', () {
+    // The measured shape of Graph's /content redirect (issue 10).
+    final sharepoint = Origin.parse('https://tenant.sharepoint.example')!;
+    final rule = RedirectsTo(sharepoint);
+    const signed =
+        'https://tenant.sharepoint.example/sites/team/_layouts/15/download.aspx'
+        '?UniqueId=u&Translate=false&tempauth=SECRET&ApiVersion=2.0';
+
+    test('follows the first hop to its site, query and all, with no '
+        'sign-in, recorded as the bare site', () {
+      final follow = switch (rule.decide(
+        Uri.parse(signed),
+        alreadyFollowed: 0,
+      )) {
+        final FollowRedirect follow => follow,
+        RedirectNotFollowed(:final why) => fail('not followed: $why'),
+      };
+      expect(follow.fetch.toString(), signed);
+      expect(follow.sendsSignIn, isFalse);
+      expect(follow.record.toString(), 'https://tenant.sharepoint.example');
+      expect(follow.record.toString(), isNot(contains('SECRET')));
+      expect(follow.record.toString(), isNot(contains('sites')));
+    });
+
+    for (final (what, hop, alreadyFollowed, why, to) in [
+      (
+        'a second hop, even to its site',
+        signed,
+        1,
+        WhyNotFollowed.tooManyRedirects,
+        sharepoint,
+      ),
+      (
+        'a OneDrive site when it names the team site',
+        'https://tenant-my.sharepoint.example/personal/p/x?tempauth=t',
+        0,
+        WhyNotFollowed.otherOrigin,
+        Origin.parse('https://tenant-my.sharepoint.example'),
+      ),
+      (
+        'plain http to its host',
+        'http://tenant.sharepoint.example/x?tempauth=t',
+        0,
+        WhyNotFollowed.otherOrigin,
+        Origin.parse('http://tenant.sharepoint.example'),
+      ),
+      (
+        'credentials',
+        'https://u:p@tenant.sharepoint.example/x?tempauth=t',
+        0,
+        WhyNotFollowed.carriesQueryFragmentOrCredentials,
+        sharepoint,
+      ),
+      (
+        'a fragment',
+        'https://tenant.sharepoint.example/x?tempauth=t#f',
+        0,
+        WhyNotFollowed.carriesQueryFragmentOrCredentials,
+        sharepoint,
+      ),
+      (
+        'a relative address',
+        '/x?tempauth=t',
+        0,
+        WhyNotFollowed.notAWebAddress,
+        null,
+      ),
+    ]) {
+      test('does not follow $what, saying why', () {
+        expect(
+          rule.decide(Uri.parse(hop), alreadyFollowed: alreadyFollowed),
+          RedirectNotFollowed(why, to: to),
+        );
+      });
+    }
+
+    test('is not granted to the request\'s own origin', () {
+      expect(
+        GrantedRequest.under(
+          ProposedRequest(sharepoint),
+          RedirectsTo(sharepoint),
+        ),
+        isNull,
+      );
+    });
+
+    test('is granted from another origin', () {
+      expect(
+        GrantedRequest.under(ProposedRequest(origin), rule)?.redirects,
+        rule,
+      );
+    });
   });
 
   group('RedirectedTo.parse', () {

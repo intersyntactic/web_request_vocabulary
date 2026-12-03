@@ -7,11 +7,13 @@ A web request, from proposal to response.
   `RequestBody`'s `ContentType`, and the driver sets `host` and
   `authorization` itself.
 - `GrantedRequest` is one the airlock granted, carrying the `RedirectRule`
-  of the rule that granted it: `FollowsNoRedirect`, or `RedirectsStayUnder`
-  an `AddressPrefix`. It is made only by `GrantedRequest.under`, which is
-  null when the rule doesn't cover the request. `RedirectRule.decide` is
-  the one rule every driver applies to a hop: `FollowRedirect`, or
-  `RedirectNotFollowed` with a `WhyNotFollowed`.
+  of the rule that granted it: `FollowsNoRedirect`, `RedirectsStayUnder`
+  an `AddressPrefix`, or `RedirectsTo` the one other site a signed download
+  is served from. It is made only by `GrantedRequest.under`, which is null
+  when the rule doesn't cover the request. `RedirectRule.decide` is the one
+  rule every driver applies to a hop: `FollowRedirect` (what to fetch, what
+  to record, whether the sign-in goes), or `RedirectNotFollowed` with a
+  `WhyNotFollowed`.
 - `WebResponse` is the site's answer: a `SuccessfulResponse` (2xx, what the
   destination created, the body as `BodyToKeep` asked), a
   `RedirectNotFollowedResponse` (a 3xx, and the driver's reason), or an

@@ -19,8 +19,11 @@ import 'web.dart';
 /// partway, not [NothingRan]: the request was already sent.
 ///
 /// It follows a redirect only for a [Method.get], and only one
-/// [GrantedRequest.redirects] decides to follow; every hop it followed is
-/// named, in order, in [WebResponse.redirects]. A 3xx it does not follow
+/// [GrantedRequest.redirects] decides to follow. It fetches the hop's
+/// [FollowRedirect.fetch], with the sign-in only when
+/// [FollowRedirect.sendsSignIn], and never writes that address down: every
+/// hop it followed is named, in order, by its [FollowRedirect.record] in
+/// [WebResponse.redirects]. A 3xx it does not follow
 /// is the response: a [RedirectNotFollowedResponse] carrying that status
 /// and the driver's [WhyNotFollowed], the rule's own when the rule refused
 /// the hop. Where the hop pointed is recorded only as its site.

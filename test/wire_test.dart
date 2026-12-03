@@ -148,7 +148,11 @@ void main() {
   });
 
   group('GrantedRequest', () {
-    for (final rule in [const FollowsNoRedirect(), RedirectsStayUnder(under)]) {
+    for (final rule in [
+      const FollowsNoRedirect(),
+      RedirectsStayUnder(under),
+      RedirectsTo(Origin.parse('https://tenant.sharepoint.example')!),
+    ]) {
       test('round-trips with ${rule.runtimeType}', () {
         final granted = GrantedRequest.under(proposed, rule)!;
         final decoded = decodeGrantedRequest(
@@ -208,13 +212,30 @@ void main() {
       );
     });
 
-    test('refuses "none" carrying a prefix', () {
+    for (final (rule, extra) in [
+      ('none', {'under': encodeAddressPrefix(under)}),
+      ('none', {'to': 'https://a.example'}),
+      (
+        'stayUnder',
+        {'under': encodeAddressPrefix(under), 'to': 'https://a.example'},
+      ),
+      ('to', {'to': 'https://a.example', 'under': encodeAddressPrefix(under)}),
+    ]) {
+      test('refuses "$rule" carrying ${extra.keys.join(' and ')}', () {
+        expect(
+          () => decodeRedirectRule({'rule': rule, ...extra}),
+          _formatNaming('carries a field its rule does not'),
+        );
+      });
+    }
+
+    test('refuses "to" naming more than a site', () {
       expect(
         () => decodeRedirectRule({
-          'rule': 'none',
-          'under': encodeAddressPrefix(under),
+          'rule': 'to',
+          'to': 'https://a.example/x?tempauth=t',
         }),
-        _formatNaming('redirects.under'),
+        _formatNaming('redirects.to'),
       );
     });
 

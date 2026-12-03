@@ -11,12 +11,18 @@ Breaking, wire included.
   driver sets `host` and `authorization` itself. `ProposedRequest`'s
   constructor no longer throws.
 - `GrantedRequest.grantedPathPrefix` is now `GrantedRequest.redirects`, a
-  sealed `RedirectRule`: `FollowsNoRedirect` or `RedirectsStayUnder` an
-  `AddressPrefix`. `GrantedRequest.under` returns null, rather than
-  throwing, when the rule doesn't cover the request. `RedirectRule.decide`
-  decides each hop: `FollowRedirect`, or `RedirectNotFollowed` with a
-  `WhyNotFollowed`. It never follows one to another origin, outside the
+  sealed `RedirectRule`: `FollowsNoRedirect`, `RedirectsStayUnder` an
+  `AddressPrefix`, or `RedirectsTo` one other `Origin`.
+  `GrantedRequest.under` returns null, rather than throwing, when the rule
+  doesn't cover the request, or redirects to the request's own origin.
+  `RedirectRule.decide` decides each hop, given how many were already
+  followed: `FollowRedirect` (what to fetch, what to record, and whether
+  the sign-in goes), or `RedirectNotFollowed` with a `WhyNotFollowed`.
+  `RedirectsStayUnder` never follows a hop to another origin, outside the
   prefix, or carrying a query, fragment or credentials.
+  `RedirectsTo` follows exactly one hop, the first, to its origin, query
+  included, as a signed download carries its permission there: with no
+  sign-in, and recorded as the bare site.
 - `RedirectedTo.of`, which stripped a hop's query, is gone: a hop with one
   is not followed. `RedirectedTo.parse` reads a recorded hop back.
 - `WebResponse` is sealed: `SuccessfulResponse` (a 2xx `SuccessfulStatus`,

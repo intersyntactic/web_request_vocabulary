@@ -130,28 +130,47 @@ GrantedRequest decodeGrantedRequest(Object? json, [String field = 'request']) {
       _refused('$field.redirects', 'does not cover the request it grants');
 }
 
-ProposedRequest _proposedFrom(Map<String, Object?> map, String field) =>
-    ProposedRequest(
-      decodeOrigin(map['origin'], '$field.origin'),
-      method: map.containsKey('method')
-          ? decodeMethod(map['method'], '$field.method')
-          : Method.get,
-      path: map.containsKey('path')
-          ? decodeWebPath(map['path'], '$field.path')
-          : WebPath.root,
-      signIn: map['signIn'] == null
-          ? null
-          // Parsed here, not with decodeSignIn, whose refusal repeats the
-          // value it refused.
-          : SignIn.parse(_string(map['signIn'], '$field.signIn')) ??
-                _refused('$field.signIn', 'not a sign-in'),
-      body: map['body'] == null
-          ? null
-          : decodeRequestBody(map['body'], '$field.body'),
-      keep: map.containsKey('keep')
-          ? decodeBodyToKeep(map['keep'], '$field.keep')
-          : BodyToKeep.none,
-    );
+ProposedRequest _proposedFrom(Map<String, Object?> map, String field) {
+  final origin = decodeOrigin(map['origin'], '$field.origin');
+  final method = map.containsKey('method')
+      ? decodeMethod(map['method'], '$field.method')
+      : Method.get;
+  final path = map.containsKey('path')
+      ? decodeWebPath(map['path'], '$field.path')
+      : WebPath.root;
+  final signIn = map['signIn'] == null
+      ? null
+      // Parsed here, not with decodeSignIn, whose refusal repeats the
+      // value it refused.
+      : SignIn.parse(_string(map['signIn'], '$field.signIn')) ??
+            _refused('$field.signIn', 'not a sign-in');
+  final body = map['body'] == null
+      ? null
+      : decodeRequestBody(map['body'], '$field.body');
+  final keep = map.containsKey('keep')
+      ? decodeBodyToKeep(map['keep'], '$field.keep')
+      : BodyToKeep.none;
+  final changing = ChangingMethod.values
+      .where((c) => c.method == method)
+      .firstOrNull;
+  return switch ((changing, body)) {
+    (final ChangingMethod changing, _) => ProposedRequest.change(
+      origin,
+      method: changing,
+      path: path,
+      signIn: signIn,
+      body: body,
+      keep: keep,
+    ),
+    (null, null) => ProposedRequest.get(
+      origin,
+      path: path,
+      signIn: signIn,
+      keep: keep,
+    ),
+    (null, RequestBody()) => _refused('$field.body', 'not carried by a GET'),
+  };
+}
 
 // RedirectRule
 

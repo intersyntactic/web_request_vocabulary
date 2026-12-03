@@ -49,9 +49,9 @@ RedirectStatus _redirect(int code) => switch (ResponseStatus.parse(code)) {
 void main() {
   final origin = Origin.parse('https://api.example.com')!;
   final under = AddressPrefix.of(origin, PathPrefix.parse('/v1/')!);
-  final proposed = ProposedRequest(
+  final proposed = ProposedRequest.change(
     origin,
-    method: Method.post,
+    method: ChangingMethod.post,
     path: WebPath.parse('/v1/messages?x=1')!,
     signIn: SignIn.parse('some-bot'),
     body: const RequestBody('{"text":"hi"}', ContentType.json),
@@ -86,7 +86,7 @@ void main() {
 
     test('round-trips the defaults', () {
       final decoded = decodeProposedRequest(
-        _overTheWire(encodeProposedRequest(ProposedRequest(origin))),
+        _overTheWire(encodeProposedRequest(ProposedRequest.get(origin))),
       );
       expect(decoded.method, Method.get);
       expect(decoded.path, WebPath.root);
@@ -144,6 +144,52 @@ void main() {
         ),
         _formatNaming('request.body'),
       );
+    });
+
+    test('refuses a GET carrying a body, without repeating it', () {
+      expect(
+        () => decodeProposedRequest(
+          _with(encodeProposedRequest(proposed), {
+            'method': 'get',
+            'body': {'text': 'SECRET', 'contentType': 'text/plain'},
+          }),
+        ),
+        throwsA(
+          isA<FormatException>()
+              .having(
+                (e) => e.message,
+                'message',
+                'request.body: not carried by a GET',
+              )
+              .having((e) => e.toString(), 'text', isNot(contains('SECRET'))),
+        ),
+      );
+    });
+
+    for (final method in ChangingMethod.values) {
+      test('round-trips a ${method.name} with its body', () {
+        final decoded = decodeProposedRequest(
+          _overTheWire(
+            encodeProposedRequest(
+              ProposedRequest.change(
+                origin,
+                method: method,
+                body: const RequestBody('x', ContentType.textPlain),
+              ),
+            ),
+          ),
+        );
+        expect(decoded.method, method.method);
+        expect(decoded.body?.text, 'x');
+      });
+    }
+
+    test('a GET read back carries no body', () {
+      final decoded = decodeProposedRequest(
+        _overTheWire(encodeProposedRequest(ProposedRequest.get(origin))),
+      );
+      expect(decoded.method, Method.get);
+      expect(decoded.body, isNull);
     });
   });
 

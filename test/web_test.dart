@@ -46,14 +46,14 @@ void main() {
 
   group('ProposedRequest', () {
     test('defaults path to WebPath.root and sends no body', () {
-      final proposed = ProposedRequest(origin);
+      final proposed = ProposedRequest.get(origin);
       expect(proposed.path, WebPath.root);
       expect(proposed.body, isNull);
     });
   });
 
   group('GrantedRequest.under', () {
-    final inDrive = ProposedRequest(
+    final inDrive = ProposedRequest.get(
       origin,
       path: WebPath.parse('/v1.0/drives/d/items/i/content')!,
     );
@@ -72,7 +72,7 @@ void main() {
     });
 
     test('is null for a rule whose path does not cover the request', () {
-      final elsewhere = ProposedRequest(
+      final elsewhere = ProposedRequest.get(
         origin,
         path: WebPath.parse('/v1.0/drives/x/a')!,
       );
@@ -83,7 +83,7 @@ void main() {
     });
 
     test('is null for a rule on another origin', () {
-      final other = ProposedRequest(
+      final other = ProposedRequest.get(
         Origin.parse('https://other.example.com')!,
         path: inDrive.path,
       );
@@ -294,7 +294,7 @@ void main() {
     test('is not granted to the request\'s own origin', () {
       expect(
         GrantedRequest.under(
-          ProposedRequest(sharepoint),
+          ProposedRequest.get(sharepoint),
           RedirectsTo.of(sharepoint)!,
         ),
         isNull,
@@ -303,7 +303,7 @@ void main() {
 
     test('is granted from another origin', () {
       expect(
-        GrantedRequest.under(ProposedRequest(origin), rule)?.redirects,
+        GrantedRequest.under(ProposedRequest.get(origin), rule)?.redirects,
         rule,
       );
     });

@@ -8,8 +8,12 @@ Breaking, wire included.
   `validatedHeaders`, `isCredentialHeader`, `encodeHeaders` and
   `decodeHeaders` are gone. `ProposedRequest.body` is a `RequestBody`
   (text and a `ContentType`), the only header a caller can send. The
-  driver sets `host` and `authorization` itself. `ProposedRequest`'s
-  constructor no longer throws.
+  driver sets `host` and `authorization` itself. `ProposedRequest` is made
+  by `ProposedRequest.get`, which takes no body, or
+  `ProposedRequest.change` with a `ChangingMethod` (post, put, patch,
+  delete) and an optional body, so a GET with a body can't be built: dart:io
+  refuses one, with an error that repeats the body. Neither can throw. A
+  GET read back with a body is refused.
 - `GrantedRequest.grantedPathPrefix` is now `GrantedRequest.redirects`, a
   sealed `RedirectRule`: `FollowsNoRedirect`, `RedirectsStayUnder` an
   `AddressPrefix`, or `RedirectsTo` one other https `Origin`

@@ -5,7 +5,8 @@ A web request, from proposal to response.
 - `ProposedRequest` is a request as a tool or the model proposes it, to an
   `Origin`. A caller writes no headers: the only one it can send is its
   `RequestBody`'s `ContentType`, and the driver sets `host` and
-  `authorization` itself.
+  `authorization` itself. A GET (`ProposedRequest.get`) carries no body;
+  only `ProposedRequest.change` (post, put, patch, delete) can.
 - `GrantedRequest` is one the airlock granted, carrying the `RedirectRule`
   of the rule that granted it: `FollowsNoRedirect`, `RedirectsStayUnder`
   an `AddressPrefix`, or `RedirectsTo` the one other site a signed download

@@ -6,6 +6,20 @@ import 'package:is_web_address_vocabulary/is_web_address_vocabulary.dart';
 /// What a [ProposedRequest] asks of its origin.
 enum Method { get, post, put, patch, delete }
 
+/// The methods that change something at the origin, and so may carry a
+/// [RequestBody]. A GET carries none: dart:io refuses one, with an error
+/// that repeats the body.
+enum ChangingMethod {
+  post(Method.post),
+  put(Method.put),
+  patch(Method.patch),
+  delete(Method.delete);
+
+  const ChangingMethod(this.method);
+
+  final Method method;
+}
+
 /// A request body's media type, sent as its `content-type`: a
 /// `type/subtype` with optional `; name=value` parameters, in visible
 /// ASCII, so dart:io can always send it.
@@ -64,16 +78,37 @@ enum BodyToKeep { none, text, bytes }
 ///
 /// [path] is appended to [origin]'s address. [signIn] names who it goes as;
 /// null sends under no sign-in. Nothing a caller can write here is a
-/// header: [body] carries the only one, its content type.
+/// header: [body] carries the only one, its content type. Made by
+/// [ProposedRequest.get], which takes no body, or [ProposedRequest.change],
+/// so a GET with a body can't be built.
 final class ProposedRequest {
-  const ProposedRequest(
-    this.origin, {
-    this.method = Method.get,
-    this.path = WebPath.root,
+  const ProposedRequest._(
+    this.origin,
+    this.method,
+    this.path,
     this.signIn,
     this.body,
-    this.keep = BodyToKeep.none,
-  });
+    this.keep,
+  );
+
+  /// A GET to [origin]: it carries no body.
+  const ProposedRequest.get(
+    Origin origin, {
+    WebPath path = WebPath.root,
+    SignIn? signIn,
+    BodyToKeep keep = BodyToKeep.none,
+  }) : this._(origin, Method.get, path, signIn, null, keep);
+
+  /// A request that changes something at [origin], with [method], carrying
+  /// [body] when there is one.
+  ProposedRequest.change(
+    Origin origin, {
+    required ChangingMethod method,
+    WebPath path = WebPath.root,
+    SignIn? signIn,
+    RequestBody? body,
+    BodyToKeep keep = BodyToKeep.none,
+  }) : this._(origin, method.method, path, signIn, body, keep);
 
   final Origin origin;
   final Method method;

@@ -279,6 +279,57 @@ void main() {
   });
 
   group('RedirectRule', () {
+    test('round-trips "toAnyPublicSite"', () {
+      expect(
+        decodeRedirectRule(
+          _overTheWire(encodeRedirectRule(const RedirectsToAnyPublicSite())),
+        ),
+        const RedirectsToAnyPublicSite(),
+      );
+    });
+
+    test('refuses a granted request whose "toAnyPublicSite" rule is paired '
+        'with a sign-in', () {
+      final granted = GrantedRequest.under(
+        proposed,
+        const FollowsNoRedirect(),
+      )!;
+      expect(proposed.signIn, isNotNull, reason: 'the fixture signs in');
+      expect(
+        () => decodeGrantedRequest(
+          _with(encodeGrantedRequest(granted), {
+            'redirects': encodeRedirectRule(const RedirectsToAnyPublicSite()),
+          }),
+        ),
+        throwsA(
+          isA<FormatException>().having(
+            (e) => e.message,
+            'message',
+            'request.redirects: cannot be granted to this request',
+          ),
+        ),
+      );
+    });
+
+    test('round-trips the localNetworkAddress reason', () {
+      expect(
+        decodeRedirectNotFollowed(
+          _overTheWire(
+            encodeRedirectNotFollowed(
+              RedirectNotFollowed(
+                WhyNotFollowed.localNetworkAddress,
+                to: Origin.parse('https://www.example.org'),
+              ),
+            ),
+          ),
+        ),
+        RedirectNotFollowed(
+          WhyNotFollowed.localNetworkAddress,
+          to: Origin.parse('https://www.example.org'),
+        ),
+      );
+    });
+
     test('refuses an unknown rule', () {
       expect(
         () => decodeRedirectRule({'rule': 'match'}),
@@ -294,6 +345,8 @@ void main() {
         {'under': encodeAddressPrefix(under), 'to': 'https://a.example'},
       ),
       ('to', {'to': 'https://a.example', 'under': encodeAddressPrefix(under)}),
+      ('toAnyPublicSite', {'to': 'https://a.example'}),
+      ('toAnyPublicSite', {'under': encodeAddressPrefix(under)}),
     ]) {
       test('refuses "$rule" carrying ${extra.keys.join(' and ')}', () {
         expect(

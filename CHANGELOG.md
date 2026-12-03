@@ -1,5 +1,31 @@
 # Changelog
 
+## 0.3.0
+
+Breaking: a new `RedirectRule` case and a new `WhyNotFollowed` value, so an
+exhaustive `switch` over either needs the new arm, and a 0.2 reader refuses
+both on the wire.
+
+- `RedirectsToAnyPublicSite` (`{"rule": "toAnyPublicSite"}`) follows up to
+  `mostFollowed` (5) redirects to any http(s) site, query included, never
+  with a sign-in: for a grant to any address. `GrantedRequest.under`
+  returns null for it when the request has a sign-in, so its hops can't
+  carry one. Like `RedirectsTo`, it refuses a hop carrying a fragment or
+  credentials.
+- Its hops never reach the local network, since there a remote site picks
+  where the agent goes next. Only the driver knows the address a name
+  resolves to, so before any byte reaches a hop's address it checks each
+  resolved address with `isLocalNetworkAddress` and answers
+  `WhyNotFollowed.localNetworkAddress` when none passes. The request
+  itself, as opposed to a hop, is not checked: a grant to any address may
+  reach the local network.
+- `isLocalNetworkAddress(rawAddress)` is true for 0.0.0.0/8, 10.0.0.0/8,
+  100.64.0.0/10, 127.0.0.0/8, 169.254.0.0/16, 172.16.0.0/12,
+  192.168.0.0/16, ::, ::1, fe80::/10, fec0::/10, fc00::/7,
+  64:ff9b:1::/48, any of the IPv4 ones written as ::ffff:a.b.c.d or
+  through well-known NAT64 as 64:ff9b::a.b.c.d, and any address that
+  isn't 4 or 16 bytes.
+
 ## 0.2.1
 
 - Depends on `is_outcome_vocabulary` ^0.2.0, so `CarriesOutWebRequests`

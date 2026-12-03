@@ -1,5 +1,6 @@
 import 'dart:typed_data';
 
+import 'package:is_sign_in_vocabulary/is_sign_in_vocabulary.dart';
 import 'package:is_web_address_vocabulary/is_web_address_vocabulary.dart';
 import 'package:is_web_request_vocabulary/is_web_request_vocabulary.dart';
 import 'package:test/test.dart';
@@ -346,6 +347,189 @@ void main() {
     });
   });
 
+  group('RedirectsToAnyPublicSite', () {
+    const rule = RedirectsToAnyPublicSite();
+
+    for (final hop in [
+      'https://graph.example.com/v1.0/drives/d/x',
+      'https://www.example.org/',
+      'http://short.example/abc',
+      'https://cdn.example.net/file?sig=SECRET',
+    ]) {
+      test('follows $hop with no sign-in, recorded as its site', () {
+        final follow = switch (decide(rule, Uri.parse(hop))) {
+          final FollowRedirect follow => follow,
+          RedirectNotFollowed(:final why) => fail('not followed: $why'),
+        };
+        expect(follow.fetch.uri.toString(), hop);
+        expect(follow.sendsSignIn, isFalse);
+        expect('${follow.fetch}', isNot(contains('SECRET')));
+      });
+    }
+
+    for (final hop in [
+      'https://u:p@www.example.org/',
+      'https://www.example.org/#f',
+    ]) {
+      test('does not follow $hop', () {
+        expect(
+          decide(rule, Uri.parse(hop)),
+          RedirectNotFollowed(
+            WhyNotFollowed.carriesQueryFragmentOrCredentials,
+            to: Origin.parse('https://www.example.org'),
+          ),
+        );
+      });
+    }
+
+    test('stops at its own count', () {
+      final hop = Uri.parse('https://www.example.org/');
+      expect(
+        decide(
+          rule,
+          hop,
+          alreadyFollowed: RedirectsToAnyPublicSite.mostFollowed - 1,
+        ),
+        isA<FollowRedirect>(),
+      );
+      expect(
+        decide(
+          rule,
+          hop,
+          alreadyFollowed: RedirectsToAnyPublicSite.mostFollowed,
+        ),
+        isA<RedirectNotFollowed>().having(
+          (n) => n.why,
+          'why',
+          WhyNotFollowed.tooManyRedirects,
+        ),
+      );
+    });
+
+    test('is never granted to a request with a sign-in', () {
+      expect(
+        GrantedRequest.under(
+          ProposedRequest.get(origin, signIn: SignIn.parse('graph')),
+          rule,
+        ),
+        isNull,
+      );
+    });
+
+    test('is granted to a request with no sign-in', () {
+      expect(
+        GrantedRequest.under(ProposedRequest.get(origin), rule)?.redirects,
+        rule,
+      );
+    });
+  });
+
+  group('isLocalNetworkAddress', () {
+    List<int> v4(String dotted) => [
+      for (final part in dotted.split('.')) int.parse(part),
+    ];
+
+    for (final address in [
+      '0.0.0.0',
+      '0.255.255.255',
+      '10.0.0.0',
+      '10.255.255.255',
+      '100.64.0.0',
+      '100.127.255.255',
+      '127.0.0.1',
+      '127.255.255.255',
+      '169.254.0.0',
+      '169.254.169.254',
+      '172.16.0.0',
+      '172.31.255.255',
+      '192.168.0.0',
+      '192.168.255.255',
+    ]) {
+      test('refuses $address', () {
+        expect(isLocalNetworkAddress(v4(address)), isTrue);
+        expect(
+          isLocalNetworkAddress(Uri.parseIPv6Address('::ffff:$address')),
+          isTrue,
+          reason: 'written inside IPv6',
+        );
+        expect(
+          isLocalNetworkAddress(Uri.parseIPv6Address('64:ff9b::$address')),
+          isTrue,
+          reason: 'through well-known NAT64',
+        );
+      });
+    }
+
+    for (final address in [
+      '1.0.0.0',
+      '9.255.255.255',
+      '11.0.0.0',
+      '100.63.255.255',
+      '100.128.0.0',
+      '126.255.255.255',
+      '128.0.0.0',
+      '169.253.255.255',
+      '169.255.0.0',
+      '172.15.255.255',
+      '172.32.0.0',
+      '192.167.255.255',
+      '192.169.0.0',
+      '8.8.8.8',
+    ]) {
+      test('allows $address', () {
+        expect(isLocalNetworkAddress(v4(address)), isFalse);
+        expect(
+          isLocalNetworkAddress(Uri.parseIPv6Address('::ffff:$address')),
+          isFalse,
+          reason: 'written inside IPv6',
+        );
+        expect(
+          isLocalNetworkAddress(Uri.parseIPv6Address('64:ff9b::$address')),
+          isFalse,
+          reason: 'through well-known NAT64',
+        );
+      });
+    }
+
+    for (final address in [
+      '::',
+      '::1',
+      'fe80::',
+      'febf:ffff:ffff:ffff:ffff:ffff:ffff:ffff',
+      'fc00::',
+      'fdff:ffff:ffff:ffff:ffff:ffff:ffff:ffff',
+      'fec0::',
+      'feff:ffff:ffff:ffff:ffff:ffff:ffff:ffff',
+      '64:ff9b:1::',
+      '64:ff9b:1:ffff:ffff:ffff:ffff:ffff',
+    ]) {
+      test('refuses $address', () {
+        expect(isLocalNetworkAddress(Uri.parseIPv6Address(address)), isTrue);
+      });
+    }
+
+    for (final address in [
+      '::2',
+      'fe7f:ffff:ffff:ffff:ffff:ffff:ffff:ffff',
+      'fbff:ffff:ffff:ffff:ffff:ffff:ffff:ffff',
+      '64:ff9b:2::',
+      '64:ff9b:0:1::a00:1',
+      '64:ff9a::a00:1',
+      'fe00::',
+      '2001:4860:4860::8888',
+      '::fffe:a00:1',
+    ]) {
+      test('allows $address', () {
+        expect(isLocalNetworkAddress(Uri.parseIPv6Address(address)), isFalse);
+      });
+    }
+
+    test('refuses an address of any other length', () {
+      expect(isLocalNetworkAddress(const []), isTrue);
+      expect(isLocalNetworkAddress(const [8, 8, 8]), isTrue);
+    });
+  });
+
   group('every rule', () {
     final sharepoint = Origin.parse('https://tenant.sharepoint.example')!;
     final rules = <(RedirectRule, String)>[
@@ -354,6 +538,7 @@ void main() {
         RedirectsTo.of(sharepoint)!,
         'https://tenant.sharepoint.example/x?tempauth=t',
       ),
+      (const RedirectsToAnyPublicSite(), 'https://www.example.org/x?q=1'),
     ];
 
     for (final rule in [

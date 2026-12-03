@@ -8,6 +8,29 @@ void main() {
   final origin = Origin.parse('https://graph.example.com')!;
   final drive = AddressPrefix.of(origin, PathPrefix.parse('/v1.0/drives/d/')!);
 
+  /// [rule]'s decision on [hop] for a request it grants, in [drive], sent
+  /// with [method].
+  RedirectDecision decide(
+    RedirectRule rule,
+    Uri hop, {
+    Method method = Method.get,
+    int alreadyFollowed = 0,
+  }) {
+    final path = WebPath.parse('/v1.0/drives/d/x')!;
+    final proposed = switch (method.changing) {
+      null => ProposedRequest.get(origin, path: path),
+      final changing => ProposedRequest.change(
+        origin,
+        method: changing,
+        path: path,
+      ),
+    };
+    return GrantedRequest.under(
+      proposed,
+      rule,
+    )!.decide(hop, alreadyFollowed: alreadyFollowed);
+  }
+
   group('ContentType', () {
     for (final raw in [
       'application/json',
@@ -94,7 +117,8 @@ void main() {
   group('FollowsNoRedirect', () {
     test('follows nothing, even its own address, naming the site', () {
       expect(
-        const FollowsNoRedirect().decide(
+        decide(
+          const FollowsNoRedirect(),
           Uri.parse('https://graph.example.com/v1.0/drives/d/x?t=1'),
           method: Method.get,
           alreadyFollowed: 0,
@@ -111,7 +135,8 @@ void main() {
     test('follows a hop under its prefix with the sign-in, recorded as it '
         'was', () {
       const address = 'https://graph.example.com/v1.0/drives/d/x';
-      final follow = switch (rule.decide(
+      final follow = switch (decide(
+        rule,
         Uri.parse(address),
         method: Method.get,
         alreadyFollowed: 2,
@@ -203,7 +228,7 @@ void main() {
     ]) {
       test('does not follow $what, saying why', () {
         expect(
-          rule.decide(Uri.parse(hop), method: Method.get, alreadyFollowed: 0),
+          decide(rule, Uri.parse(hop), method: Method.get, alreadyFollowed: 0),
           RedirectNotFollowed(why, to: to),
         );
       });
@@ -220,7 +245,8 @@ void main() {
 
     test('follows the first hop to its site, query and all, with no '
         'sign-in, recorded as the bare site', () {
-      final follow = switch (rule.decide(
+      final follow = switch (decide(
+        rule,
         Uri.parse(signed),
         method: Method.get,
         alreadyFollowed: 0,
@@ -284,7 +310,8 @@ void main() {
     ]) {
       test('does not follow $what, saying why', () {
         expect(
-          rule.decide(
+          decide(
+            rule,
             Uri.parse(hop),
             method: Method.get,
             alreadyFollowed: alreadyFollowed,
@@ -336,7 +363,8 @@ void main() {
       test('${rule.runtimeType} answers, not throws, for a port too large to '
           'be one', () {
         expect(
-          rule.decide(
+          decide(
+            rule,
             Uri.parse('https://a.example:${'9' * 20}/x?t=1'),
             method: Method.get,
             alreadyFollowed: 0,
@@ -351,7 +379,7 @@ void main() {
         test('${rule.runtimeType} follows no ${method.name}, since its body '
             'would be sent again', () {
           expect(
-            rule.decide(Uri.parse(hop), method: method, alreadyFollowed: 0),
+            decide(rule, Uri.parse(hop), method: method, alreadyFollowed: 0),
             isA<RedirectNotFollowed>().having(
               (n) => n.why,
               'why',
@@ -363,7 +391,7 @@ void main() {
 
       test('${rule.runtimeType} refuses a negative count', () {
         expect(
-          rule.decide(Uri.parse(hop), method: Method.get, alreadyFollowed: -1),
+          decide(rule, Uri.parse(hop), method: Method.get, alreadyFollowed: -1),
           isA<RedirectNotFollowed>().having(
             (n) => n.why,
             'why',
@@ -377,7 +405,8 @@ void main() {
       final rule = RedirectsStayUnder(drive);
       final hop = Uri.parse('https://graph.example.com/v1.0/drives/d/x');
       expect(
-        rule.decide(
+        decide(
+          rule,
           hop,
           method: Method.get,
           alreadyFollowed: RedirectsStayUnder.mostFollowed - 1,
@@ -385,7 +414,8 @@ void main() {
         isA<FollowRedirect>(),
       );
       expect(
-        rule.decide(
+        decide(
+          rule,
           hop,
           method: Method.get,
           alreadyFollowed: RedirectsStayUnder.mostFollowed,
@@ -400,8 +430,7 @@ void main() {
     ]) {
       test('an escaped dot-dot is not checkable, so not followed: $hop', () {
         expect(
-          RedirectsStayUnder(drive)
-              .decide(Uri.parse(hop), method: Method.get, alreadyFollowed: 0),
+          decide(RedirectsStayUnder(drive), Uri.parse(hop)),
           RedirectNotFollowed(WhyNotFollowed.pathNotCheckable, to: origin),
         );
       });
@@ -417,7 +446,8 @@ void main() {
       '/v1.0/drives/d/item%23SECRET',
     ]) {
       test(path, () {
-        final follow = switch (RedirectsStayUnder(drive).decide(
+        final follow = switch (decide(
+          RedirectsStayUnder(drive),
           Uri.parse('https://graph.example.com$path'),
           method: Method.get,
           alreadyFollowed: 0,

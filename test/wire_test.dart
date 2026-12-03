@@ -629,7 +629,7 @@ void main() {
     }
 
     // Read through is_web_address_vocabulary, whose refusals stopped
-    // repeating their input in 0.1.3, the floor this package requires.
+    // repeating their input in 0.1.3; this package requires 0.1.4.
     final throughAddressVocabulary = <String, void Function()>{
       'an origin': () => decodeProposedRequest(
         _with(encodeProposedRequest(proposed), {'origin': signed}),
@@ -655,6 +655,11 @@ void main() {
         ),
         throwsA(
           isA<FormatException>()
+              .having(
+                (e) => e.message,
+                'message',
+                'request.signIn: not a sign-in',
+              )
               .having((e) => e.toString(), 'text', isNot(contains(secret)))
               .having((e) => e.source, 'source', isNull),
         ),

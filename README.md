@@ -11,10 +11,12 @@ A web request, from proposal to response.
   of the rule that granted it: `FollowsNoRedirect`, `RedirectsStayUnder`
   an `AddressPrefix`, or `RedirectsTo` the one other site a signed download
   is served from. It is made only by `GrantedRequest.under`, which is null
-  when the rule doesn't cover the request. `RedirectRule.decide` is the one
-  rule every driver applies to a hop: `FollowRedirect` (a `HopToFetch`, and
-  whether the sign-in goes), or `RedirectNotFollowed` with a
-  `WhyNotFollowed`.
+  when the rule doesn't cover the request. `GrantedRequest.decide` is the
+  one rule every driver applies to a hop, with the request's own method:
+  `FollowRedirect` (a `HopToFetch`, and whether the grant lets the sign-in
+  go), or `RedirectNotFollowed` with a `WhyNotFollowed`. A hop that carries
+  the sign-in is bounded by the sign-in's own origins and paths too, which
+  the driver holds with the secret.
 - `WebResponse` is the site's answer: a `SuccessfulResponse` (2xx, what the
   destination created, the body as `BodyToKeep` asked), a
   `RedirectNotFollowedResponse` (a 3xx, and the driver's reason), or an

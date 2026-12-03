@@ -18,9 +18,8 @@ import 'web.dart';
 /// is [StoppedPartway], since every byte kept is recorded. Both are
 /// partway, not [NothingRan]: the request was already sent.
 ///
-/// It follows a redirect only when [RedirectRule.decide] on
-/// [GrantedRequest.redirects], given the request's method and the count it
-/// has followed, returns a [FollowRedirect]. It fetches the hop's
+/// It follows a redirect only when [GrantedRequest.decide], given the count
+/// it has followed, returns a [FollowRedirect]. It fetches the hop's
 /// [FollowRedirect.fetch], with the sign-in only when
 /// [FollowRedirect.sendsSignIn]. A sign-in's own limits, the origins and
 /// paths its secret may go to, bound only a hop that carries it; a hop that
@@ -34,6 +33,10 @@ import 'web.dart';
 /// did follow fails (dropped, timed out), the outcome is [StoppedPartway]
 /// with no `done`: no [WebResponse] case is a 3xx that was followed, and
 /// since only a GET follows, nothing done at the origin is left unknown.
+///
+/// An [UnsuccessfulResponse] from a hop fetched with no sign-in carries no
+/// [UnsuccessfulResponse.refusedBecause]: that hop's address is its
+/// permission, and a site's error can repeat the address it was asked for.
 abstract interface class CarriesOutWebRequests {
   Future<Outcome<WebResponse>> carryOutWebRequest(GrantedRequest request);
 }

@@ -37,7 +37,8 @@ enum ChangingMethod {
 
 /// A request body's media type, sent as its `content-type`: a
 /// `type/subtype` with optional `; name=value` parameters, in visible
-/// ASCII, so dart:io can always send it.
+/// ASCII with spaces and tabs only around a `;` or inside a quoted value,
+/// so dart:io can always send it.
 final class ContentType {
   const ContentType._(this.value);
 
@@ -140,21 +141,13 @@ final class ProposedRequest {
 
 /// Which redirects a [GrantedRequest] may follow, carried whole from the
 /// rule that granted it, so the driver confines a hop to exactly what was
-/// granted and never to something derived from it.
+/// granted and never to something derived from it. A driver asks
+/// [GrantedRequest.decide], which gives the rule the request's own method.
 sealed class RedirectRule {
   const RedirectRule();
 
-  /// Whether the driver may follow a redirect to [hop], the absolute
-  /// address it points to, for a request sent with [method], having
-  /// already followed [alreadyFollowed]: a [FollowRedirect] saying what to
-  /// fetch and record, or a [RedirectNotFollowed] saying why not. Only a
-  /// [Method.get] is followed, since following another would send its body
-  /// again; and never past the rule's own count.
-  RedirectDecision decide(
-    Uri hop, {
-    required Method method,
-    required int alreadyFollowed,
-  }) {
+  /// [GrantedRequest.decide], for a request sent with [method].
+  RedirectDecision _decideFor(Uri hop, Method method, int alreadyFollowed) {
     final origin = _originOf(hop);
     if (origin == null) {
       return const RedirectNotFollowed(WhyNotFollowed.notAWebAddress);
@@ -172,7 +165,7 @@ sealed class RedirectRule {
     if (alreadyFollowed < 0 || alreadyFollowed >= rule._mostFollowed) {
       return RedirectNotFollowed(WhyNotFollowed.tooManyRedirects, to: origin);
     }
-    return rule._decide(hop, origin);
+    return rule._decideHop(hop, origin);
   }
 }
 
@@ -188,7 +181,7 @@ final class FollowsNoRedirect extends RedirectRule {
 }
 
 /// A rule that follows some redirects: its own count, and its own check of
-/// a hop once [RedirectRule.decide] has checked what every rule checks.
+/// a hop once [GrantedRequest.decide] has checked what every rule checks.
 sealed class _FollowingRule extends RedirectRule {
   const _FollowingRule();
 
@@ -196,7 +189,7 @@ sealed class _FollowingRule extends RedirectRule {
   int get _mostFollowed;
 
   /// Whether this rule follows [hop], on [origin].
-  RedirectDecision _decide(Uri hop, Origin origin);
+  RedirectDecision _decideHop(Uri hop, Origin origin);
 }
 
 /// Follows up to [mostFollowed] redirects, each only to an address [under]
@@ -214,7 +207,7 @@ final class RedirectsStayUnder extends _FollowingRule {
   int get _mostFollowed => mostFollowed;
 
   @override
-  RedirectDecision _decide(Uri hop, Origin origin) {
+  RedirectDecision _decideHop(Uri hop, Origin origin) {
     if (hop.hasQuery || hop.hasFragment || hop.userInfo.isNotEmpty) {
       return RedirectNotFollowed(
         WhyNotFollowed.carriesQueryFragmentOrCredentials,
@@ -263,7 +256,7 @@ final class RedirectsTo extends _FollowingRule {
   int get _mostFollowed => 1;
 
   @override
-  RedirectDecision _decide(Uri hop, Origin origin) {
+  RedirectDecision _decideHop(Uri hop, Origin origin) {
     if (origin != to) {
       return RedirectNotFollowed(WhyNotFollowed.otherOrigin, to: origin);
     }
@@ -316,7 +309,7 @@ sealed class RedirectDecision {
 
 /// Follow the redirect: request [fetch], with the request's sign-in only
 /// when [sendsSignIn], and record it as `fetch.site`. Made only by
-/// [RedirectRule.decide].
+/// [GrantedRequest.decide].
 final class FollowRedirect extends RedirectDecision {
   const FollowRedirect._({required this.fetch, required this.sendsSignIn});
 
@@ -421,6 +414,16 @@ final class GrantedRequest {
 
   final ProposedRequest proposed;
   final RedirectRule redirects;
+
+  /// Whether the driver may follow a redirect to [hop], the absolute
+  /// address it points to, having already followed [alreadyFollowed]: a
+  /// [FollowRedirect] saying what to fetch and record, or a
+  /// [RedirectNotFollowed] saying why not. Only a [Method.get] is followed,
+  /// since following another would send its body again, and its method is
+  /// [proposed]'s own, never one the driver passes; and never past the
+  /// rule's own count.
+  RedirectDecision decide(Uri hop, {required int alreadyFollowed}) =>
+      redirects._decideFor(hop, proposed.method, alreadyFollowed);
 }
 
 /// A response's body, as its [ProposedRequest.keep] asked.

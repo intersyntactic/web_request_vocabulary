@@ -20,11 +20,11 @@ Breaking, wire included.
   (`RedirectsTo.of`, null for http).
   `GrantedRequest.under` returns null, rather than throwing, when the rule
   doesn't cover the request, or redirects to the request's own origin.
-  `RedirectRule.decide` decides each hop, given the request's method and
-  how many were already followed: `FollowRedirect` (what to fetch and
-  whether the sign-in goes), or `RedirectNotFollowed` with a
-  `WhyNotFollowed`. No rule follows a hop for a method other than GET, or
-  past its own count. What to fetch is a `HopToFetch`: its `uri` is the
+  `GrantedRequest.decide` decides each hop, given how many were already
+  followed, with the request's own method, which the driver never passes:
+  `FollowRedirect` (what to fetch and whether the grant lets the sign-in
+  go), or `RedirectNotFollowed` with a `WhyNotFollowed`. No rule follows a
+  hop for a method other than GET, or past its own count. What to fetch is a `HopToFetch`: its `uri` is the
   whole address, never written down; its `site`, which is also its
   `toString`, is what is recorded, so writing it into a log or an error
   writes no token. A hop whose port is too large to be one is
@@ -44,7 +44,8 @@ Breaking, wire included.
   `created`, `body`), `RedirectNotFollowedResponse` (a 3xx
   `RedirectStatus` and the driver's `RedirectNotFollowed`, which records
   only the hop's site) or `UnsuccessfulResponse` (a 1xx, 4xx or 5xx
-  `UnsuccessfulStatus`, `refusedBecause` in the site's words).
+  `UnsuccessfulStatus`, `refusedBecause` in the site's words, never kept
+  from a hop fetched with no sign-in, whose address is its permission).
   `ResponseStatus.parse` is null outside 100 to 599.
 - `BytesBody` and `WebResponse.redirects` hold unmodifiable copies.
 - Every decoder refuses a key it doesn't expect, so a 0.1 `headers` or

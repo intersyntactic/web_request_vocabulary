@@ -6,7 +6,11 @@ import 'web.dart';
 /// secret and applies it, so the airlock decides a [ProposedRequest]
 /// without ever seeing one.
 ///
-/// A 2xx response's body comes back as [ProposedRequest.keep] asks:
+/// It sends no header of the caller's but the body's content type, and
+/// sets `host` from the request's address and `authorization` from its
+/// sign-in itself.
+///
+/// A [SuccessfulResponse]'s body comes back as [ProposedRequest.keep] asks:
 /// [TextBody] for text, [BytesBody] for bytes, [NoBody] otherwise. A text
 /// body that isn't UTF-8 is [StoppedPartway], never decoded loosely, and a
 /// [TextBody] keeps a leading byte order mark (U+FEFF), as a file read
@@ -14,11 +18,31 @@ import 'web.dart';
 /// is [StoppedPartway], since every byte kept is recorded. Both are
 /// partway, not [NothingRan]: the request was already sent.
 ///
-/// Which redirects it follows is the driver's, and it never sends a
-/// sign-in's secret across to another origin; every hop it followed is
-/// named, in order, in [WebResponse.redirects]. A hop on the request's own
-/// origin that leaves its [GrantedRequest.grantedPathPrefix] is
-/// [StoppedPartway], never followed, since the hops before it were sent.
+/// It follows a redirect only when [GrantedRequest.decide], given the count
+/// it has followed, returns a [FollowRedirect]. It fetches the hop's
+/// [FollowRedirect.fetch], with the sign-in only when
+/// [FollowRedirect.sendsSignIn]. A sign-in's own limits, the origins and
+/// paths its secret may go to, bound only a hop that carries it; a hop that
+/// doesn't is bounded by the rule alone, so a sign-in never has to list a
+/// site its secret is not sent to. It never writes the hop's whole address
+/// down: every hop it followed is named, in order, by its site
+/// ([HopToFetch.site]) in [WebResponse.redirects]. A 3xx it does not follow
+/// is the response: a [RedirectNotFollowedResponse] carrying that status and
+/// the driver's [WhyNotFollowed], the rule's own when the rule refused the
+/// hop. Where a hop pointed is only ever recorded as its site. When a hop it
+/// did follow fails (dropped, timed out), the outcome is [StoppedPartway]
+/// with no `done`: no [WebResponse] case is a 3xx that was followed, and
+/// since only a GET follows, nothing done at the origin is left unknown.
+///
+/// A hop that [FollowRedirect.sendsSignIn] says goes without the sign-in
+/// is answered by a site that isn't the sign-in's API, whether or not the
+/// request has a sign-in. An [UnsuccessfulResponse] from it carries no
+/// [UnsuccessfulResponse.refusedBecause], and the driver writes its error
+/// body nowhere else: that hop's address is its permission, and a site's
+/// error can repeat the address it was asked for. A [SuccessfulResponse]
+/// from it carries no [SuccessfulResponse.created], since where a reply
+/// names what was created is the sign-in's API's own format, and a
+/// downloaded file that happens to match it created nothing.
 abstract interface class CarriesOutWebRequests {
   Future<Outcome<WebResponse>> carryOutWebRequest(GrantedRequest request);
 }

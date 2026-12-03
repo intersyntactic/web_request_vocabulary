@@ -1,117 +1,509 @@
-import 'package:is_web_request_vocabulary/is_web_request_vocabulary.dart';
+import 'dart:typed_data';
+
 import 'package:is_web_address_vocabulary/is_web_address_vocabulary.dart';
+import 'package:is_web_request_vocabulary/is_web_request_vocabulary.dart';
 import 'package:test/test.dart';
 
 void main() {
-  group('validatedHeaders', () {
-    test('passes through headers with no credential', () {
-      final headers = validatedHeaders({'content-type': 'application/json'});
-      expect(headers, {'content-type': 'application/json'});
-    });
+  final origin = Origin.parse('https://graph.example.com')!;
+  final drive = AddressPrefix.of(origin, PathPrefix.parse('/v1.0/drives/d/')!);
 
-    test('is unmodifiable', () {
-      final headers = validatedHeaders({});
-      expect(() => headers['x'] = 'y', throwsUnsupportedError);
-    });
+  /// [rule]'s decision on [hop] for a request it grants, in [drive], sent
+  /// with [method].
+  RedirectDecision decide(
+    RedirectRule rule,
+    Uri hop, {
+    Method method = Method.get,
+    int alreadyFollowed = 0,
+  }) {
+    final path = WebPath.parse('/v1.0/drives/d/x')!;
+    final proposed = switch (method.changing) {
+      null => ProposedRequest.get(origin, path: path),
+      final changing => ProposedRequest.change(
+        origin,
+        method: changing,
+        path: path,
+      ),
+    };
+    return GrantedRequest.under(
+      proposed,
+      rule,
+    )!.decide(hop, alreadyFollowed: alreadyFollowed);
+  }
 
-    for (final name in [
-      'authorization',
-      'Authorization',
-      'proxy-authorization',
-      'cookie',
-      'x-api-key',
+  group('ContentType', () {
+    for (final raw in [
+      'application/json',
+      'text/plain; charset=utf-8',
+      'application/vnd.api+json',
+      'multipart/form-data; boundary="a b"',
     ]) {
-      test('refuses a header carrying a credential: $name', () {
-        expect(() => validatedHeaders({name: 'secret'}), throwsArgumentError);
+      test('parses $raw', () => expect(ContentType.parse(raw)?.value, raw));
+    }
+
+    for (final raw in [
+      '',
+      'json',
+      ' application/json',
+      'application/json ',
+      'application/jsön',
+      'application/json\r\nhost: evil.example',
+      'text/plain; charset',
+      'a/b/c',
+    ]) {
+      test('refuses ${Uri.encodeComponent(raw)}', () {
+        expect(ContentType.parse(raw), isNull);
       });
     }
 
-    test('refuses two names the same ignoring case', () {
-      expect(
-        () => validatedHeaders({
-          'content-type': 'application/json',
-          'Content-Type': 'application/x-www-form-urlencoded',
-        }),
-        throwsA(
-          isA<ArgumentError>().having(
-            (e) => e.invalidValue,
-            'invalidValue',
-            'Content-Type',
-          ),
-        ),
-      );
-    });
-
-    test('allows different names that share a prefix', () {
-      expect(
-        validatedHeaders({'accept': 'a', 'accept-language': 'en'}),
-        hasLength(2),
-      );
-    });
-  });
-
-  group('ProposedRequest headers', () {
-    final origin = Origin.parse('https://api.example.com')!;
-
-    test('refuses two names the same ignoring case', () {
-      expect(
-        () => ProposedRequest(
-          origin,
-          headers: {
-            'content-type': 'application/json',
-            'CONTENT-TYPE': 'text/plain',
-          },
-        ),
-        throwsArgumentError,
-      );
+    test('the named types parse as themselves', () {
+      for (final type in [
+        ContentType.json,
+        ContentType.formUrlEncoded,
+        ContentType.textPlain,
+      ]) {
+        expect(ContentType.parse(type.value), type);
+      }
     });
   });
 
   group('ProposedRequest', () {
-    final origin = Origin.parse('https://api.example.com')!;
+    test('defaults path to WebPath.root and sends no body', () {
+      final proposed = ProposedRequest.get(origin);
+      expect(proposed.path, WebPath.root);
+      expect(proposed.body, isNull);
+    });
+  });
 
-    test('defaults path to WebPath.root', () {
-      expect(ProposedRequest(origin).path, WebPath.root);
+  group('GrantedRequest.under', () {
+    final inDrive = ProposedRequest.get(
+      origin,
+      path: WebPath.parse('/v1.0/drives/d/items/i/content')!,
+    );
+
+    test('grants with no redirect, whatever the path', () {
+      final granted = GrantedRequest.under(inDrive, const FollowsNoRedirect());
+      expect(granted?.proposed, same(inDrive));
+      expect(granted?.redirects, const FollowsNoRedirect());
     });
 
-    test('refuses a header carrying a credential', () {
+    test('grants a rule that covers the request', () {
       expect(
-        () => ProposedRequest(origin, headers: const {'authorization': 'x'}),
-        throwsArgumentError,
+        GrantedRequest.under(inDrive, RedirectsStayUnder(drive))?.redirects,
+        RedirectsStayUnder(drive),
+      );
+    });
+
+    test('is null for a rule whose path does not cover the request', () {
+      final elsewhere = ProposedRequest.get(
+        origin,
+        path: WebPath.parse('/v1.0/drives/x/a')!,
+      );
+      expect(
+        GrantedRequest.under(elsewhere, RedirectsStayUnder(drive)),
+        isNull,
+      );
+    });
+
+    test('is null for a rule on another origin', () {
+      final other = ProposedRequest.get(
+        Origin.parse('https://other.example.com')!,
+        path: inDrive.path,
+      );
+      expect(GrantedRequest.under(other, RedirectsStayUnder(drive)), isNull);
+    });
+  });
+
+  group('FollowsNoRedirect', () {
+    test('follows nothing, even its own address, naming the site', () {
+      expect(
+        decide(
+          const FollowsNoRedirect(),
+          Uri.parse('https://graph.example.com/v1.0/drives/d/x?t=1'),
+          method: Method.get,
+          alreadyFollowed: 0,
+        ),
+        RedirectNotFollowed(WhyNotFollowed.noRedirectGranted, to: origin),
       );
     });
   });
 
-  group('GrantedRequest', () {
-    final origin = Origin.parse('https://api.example.com')!;
-    final drive = PathPrefix.parse('/v1.0/drives/d/')!;
+  group('RedirectsStayUnder', () {
+    final rule = RedirectsStayUnder(drive);
+    final sharepoint = Origin.parse('https://tenant.sharepoint.example')!;
 
-    test('grants a proposal under a prefix that covers its path', () {
-      final proposed = ProposedRequest(
+    test('follows a hop under its prefix with the sign-in, recorded as it '
+        'was', () {
+      const address = 'https://graph.example.com/v1.0/drives/d/x';
+      final follow = switch (decide(
+        rule,
+        Uri.parse(address),
+        method: Method.get,
+        alreadyFollowed: 2,
+      )) {
+        final FollowRedirect follow => follow,
+        RedirectNotFollowed(:final why) => fail('not followed: $why'),
+      };
+      expect(follow.fetch.uri.toString(), address);
+      expect(follow.fetch.site, origin);
+      expect(follow.sendsSignIn, isTrue);
+    });
+
+    const outsidePrefix = WhyNotFollowed.outsidePrefix;
+    const otherOrigin = WhyNotFollowed.otherOrigin;
+    const carriesToken = WhyNotFollowed.carriesQueryFragmentOrCredentials;
+    for (final (what, hop, why, to) in [
+      (
+        'a sibling route',
+        'https://graph.example.com/v1.0/drives/e/x',
+        outsidePrefix,
         origin,
-        path: WebPath.parse('/v1.0/drives/d/items/i/content')!,
+      ),
+      (
+        'the parent',
+        'https://graph.example.com/v1.0/drives/',
+        outsidePrefix,
+        origin,
+      ),
+      (
+        'a dot-dot escape',
+        'https://graph.example.com/v1.0/drives/d/%2e%2e/e',
+        outsidePrefix,
+        origin,
+      ),
+      (
+        'another origin',
+        'https://tenant.sharepoint.example/v1.0/drives/d/x',
+        otherOrigin,
+        sharepoint,
+      ),
+      (
+        'another port',
+        'https://graph.example.com:8443/v1.0/drives/d/x',
+        otherOrigin,
+        Origin.parse('https://graph.example.com:8443'),
+      ),
+      (
+        'plain http',
+        'http://graph.example.com/v1.0/drives/d/x',
+        otherOrigin,
+        Origin.parse('http://graph.example.com'),
+      ),
+      (
+        'a signed address on another origin',
+        'https://tenant.sharepoint.example/download.aspx?tempauth=t',
+        carriesToken,
+        sharepoint,
+      ),
+      (
+        'a query',
+        'https://graph.example.com/v1.0/drives/d/x?tempauth=t',
+        carriesToken,
+        origin,
+      ),
+      (
+        'a fragment',
+        'https://graph.example.com/v1.0/drives/d/x#t',
+        carriesToken,
+        origin,
+      ),
+      (
+        'credentials',
+        'https://u:p@graph.example.com/v1.0/drives/d/x',
+        carriesToken,
+        origin,
+      ),
+      (
+        'a relative address',
+        '/v1.0/drives/d/x',
+        WhyNotFollowed.notAWebAddress,
+        null,
+      ),
+      (
+        'another scheme',
+        'ftp://graph.example.com/v1.0/drives/d/x',
+        WhyNotFollowed.notAWebAddress,
+        null,
+      ),
+    ]) {
+      test('does not follow $what, saying why', () {
+        expect(
+          decide(rule, Uri.parse(hop), method: Method.get, alreadyFollowed: 0),
+          RedirectNotFollowed(why, to: to),
+        );
+      });
+    }
+  });
+
+  group('RedirectsTo', () {
+    // The measured shape of Graph's /content redirect (issue 10).
+    final sharepoint = Origin.parse('https://tenant.sharepoint.example')!;
+    final rule = RedirectsTo.of(sharepoint)!;
+    const signed =
+        'https://tenant.sharepoint.example/sites/team/_layouts/15/download.aspx'
+        '?UniqueId=u&Translate=false&tempauth=SECRET&ApiVersion=2.0';
+
+    test('follows the first hop to its site, query and all, with no '
+        'sign-in, recorded as the bare site', () {
+      final follow = switch (decide(
+        rule,
+        Uri.parse(signed),
+        method: Method.get,
+        alreadyFollowed: 0,
+      )) {
+        final FollowRedirect follow => follow,
+        RedirectNotFollowed(:final why) => fail('not followed: $why'),
+      };
+      expect(follow.fetch.uri.toString(), signed);
+      expect(
+        'fetching ${follow.fetch} failed',
+        'fetching https://tenant.sharepoint.example failed',
+        reason: 'written into a log or an error, the hop shows no token',
       );
-      final granted = GrantedRequest.under(proposed, drive);
-      expect(granted.proposed, same(proposed));
-      expect(granted.grantedPathPrefix, drive);
+      expect(follow.sendsSignIn, isFalse);
+      expect(follow.fetch.site, sharepoint);
     });
 
-    test('refuses a prefix that does not cover the path', () {
+    for (final (what, hop, alreadyFollowed, why, to) in [
+      (
+        'a second hop, even to its site',
+        signed,
+        1,
+        WhyNotFollowed.tooManyRedirects,
+        sharepoint,
+      ),
+      (
+        'a OneDrive site when it names the team site',
+        'https://tenant-my.sharepoint.example/personal/p/x?tempauth=t',
+        0,
+        WhyNotFollowed.otherOrigin,
+        Origin.parse('https://tenant-my.sharepoint.example'),
+      ),
+      (
+        'plain http to its host',
+        'http://tenant.sharepoint.example/x?tempauth=t',
+        0,
+        WhyNotFollowed.otherOrigin,
+        Origin.parse('http://tenant.sharepoint.example'),
+      ),
+      (
+        'credentials',
+        'https://u:p@tenant.sharepoint.example/x?tempauth=t',
+        0,
+        WhyNotFollowed.carriesQueryFragmentOrCredentials,
+        sharepoint,
+      ),
+      (
+        'a fragment',
+        'https://tenant.sharepoint.example/x?tempauth=t#f',
+        0,
+        WhyNotFollowed.carriesQueryFragmentOrCredentials,
+        sharepoint,
+      ),
+      (
+        'a relative address',
+        '/x?tempauth=t',
+        0,
+        WhyNotFollowed.notAWebAddress,
+        null,
+      ),
+    ]) {
+      test('does not follow $what, saying why', () {
+        expect(
+          decide(
+            rule,
+            Uri.parse(hop),
+            method: Method.get,
+            alreadyFollowed: alreadyFollowed,
+          ),
+          RedirectNotFollowed(why, to: to),
+        );
+      });
+    }
+
+    test('is not granted to the request\'s own origin', () {
       expect(
-        () => GrantedRequest.under(
-          ProposedRequest(origin, path: WebPath.parse('/v1.0/drives/x/a')!),
-          drive,
+        GrantedRequest.under(
+          ProposedRequest.get(sharepoint),
+          RedirectsTo.of(sharepoint)!,
         ),
-        throwsArgumentError,
+        isNull,
       );
     });
 
-    test('/ grants the whole site, root included', () {
-      final site = PathPrefix.parse('/')!;
+    test('is granted from another origin', () {
       expect(
-        GrantedRequest.under(ProposedRequest(origin), site).grantedPathPrefix,
-        site,
+        GrantedRequest.under(ProposedRequest.get(origin), rule)?.redirects,
+        rule,
       );
+    });
+
+    test('is only ever https, since its query is a credential', () {
+      expect(
+        RedirectsTo.of(Origin.parse('http://tenant.sharepoint.example')!),
+        isNull,
+      );
+    });
+  });
+
+  group('every rule', () {
+    final sharepoint = Origin.parse('https://tenant.sharepoint.example')!;
+    final rules = <(RedirectRule, String)>[
+      (RedirectsStayUnder(drive), 'https://graph.example.com/v1.0/drives/d/x'),
+      (
+        RedirectsTo.of(sharepoint)!,
+        'https://tenant.sharepoint.example/x?tempauth=t',
+      ),
+    ];
+
+    for (final rule in [
+      const FollowsNoRedirect(),
+      for (final (r, _) in rules) r,
+    ]) {
+      test('${rule.runtimeType} answers, not throws, for a port too large to '
+          'be one', () {
+        expect(
+          decide(
+            rule,
+            Uri.parse('https://a.example:${'9' * 20}/x?t=1'),
+            method: Method.get,
+            alreadyFollowed: 0,
+          ),
+          const RedirectNotFollowed(WhyNotFollowed.notAWebAddress),
+        );
+      });
+    }
+
+    for (final (rule, hop) in rules) {
+      for (final method in Method.values.where((m) => m != Method.get)) {
+        test('${rule.runtimeType} follows no ${method.name}, since its body '
+            'would be sent again', () {
+          expect(
+            decide(rule, Uri.parse(hop), method: method, alreadyFollowed: 0),
+            isA<RedirectNotFollowed>().having(
+              (n) => n.why,
+              'why',
+              WhyNotFollowed.notAGet,
+            ),
+          );
+        });
+      }
+
+      test('${rule.runtimeType} refuses a negative count', () {
+        expect(
+          decide(rule, Uri.parse(hop), method: Method.get, alreadyFollowed: -1),
+          isA<RedirectNotFollowed>().having(
+            (n) => n.why,
+            'why',
+            WhyNotFollowed.tooManyRedirects,
+          ),
+        );
+      });
+    }
+
+    test('RedirectsStayUnder stops at its own count', () {
+      final rule = RedirectsStayUnder(drive);
+      final hop = Uri.parse('https://graph.example.com/v1.0/drives/d/x');
+      expect(
+        decide(
+          rule,
+          hop,
+          method: Method.get,
+          alreadyFollowed: RedirectsStayUnder.mostFollowed - 1,
+        ),
+        isA<FollowRedirect>(),
+      );
+      expect(
+        decide(
+          rule,
+          hop,
+          method: Method.get,
+          alreadyFollowed: RedirectsStayUnder.mostFollowed,
+        ),
+        RedirectNotFollowed(WhyNotFollowed.tooManyRedirects, to: origin),
+      );
+    });
+
+    for (final hop in [
+      'https://graph.example.com/v1.0/drives/d/%2e%2e%2fsecret',
+      'https://graph.example.com/v1.0/drives/d/%2E%2E%5Csecret',
+    ]) {
+      test('an escaped dot-dot is not checkable, so not followed: $hop', () {
+        expect(
+          decide(RedirectsStayUnder(drive), Uri.parse(hop)),
+          RedirectNotFollowed(WhyNotFollowed.pathNotCheckable, to: origin),
+        );
+      });
+    }
+  });
+
+  group('a followed hop is recorded as its site only', () {
+    // An encoded ? or # leaves Uri.hasQuery and hasFragment false, so the
+    // token sits in the path; only the site is ever recorded.
+    for (final path in [
+      '/v1.0/drives/d/item%3Ftempauth=SECRET',
+      '/v1.0/drives/d/item%3ftempauth=SECRET',
+      '/v1.0/drives/d/item%23SECRET',
+    ]) {
+      test(path, () {
+        final follow = switch (decide(
+          RedirectsStayUnder(drive),
+          Uri.parse('https://graph.example.com$path'),
+          method: Method.get,
+          alreadyFollowed: 0,
+        )) {
+          final FollowRedirect follow => follow,
+          RedirectNotFollowed(:final why) => fail('not followed: $why'),
+        };
+        expect(follow.fetch.site, origin);
+        expect('${follow.fetch}', isNot(contains('SECRET')));
+      });
+    }
+  });
+
+  group('ResponseStatus.parse', () {
+    test('2xx is successful', () {
+      expect(ResponseStatus.parse(200), isA<SuccessfulStatus>());
+      expect(ResponseStatus.parse(299), isA<SuccessfulStatus>());
+    });
+
+    test('3xx is a redirect', () {
+      expect(ResponseStatus.parse(300), isA<RedirectStatus>());
+      expect(ResponseStatus.parse(399), isA<RedirectStatus>());
+    });
+
+    test('1xx, 4xx and 5xx are unsuccessful', () {
+      for (final code in [100, 199, 400, 404, 599]) {
+        expect(ResponseStatus.parse(code), isA<UnsuccessfulStatus>());
+      }
+    });
+
+    test('is null outside 100 to 599', () {
+      for (final code in [-7, 0, 99, 600]) {
+        expect(ResponseStatus.parse(code), isNull);
+      }
+    });
+  });
+
+  group('held values are copies', () {
+    test("BytesBody keeps its own unmodifiable copy", () {
+      final buffer = Uint8List.fromList([1, 2]);
+      final body = BytesBody(buffer);
+      buffer[0] = 9;
+      expect(body.bytes, [1, 2]);
+      expect(() => body.bytes[0] = 9, throwsUnsupportedError);
+    });
+
+    test('a response keeps its own unmodifiable redirects', () {
+      final hops = [Origin.parse('https://a.example')!];
+      final ok = switch (ResponseStatus.parse(200)) {
+        final SuccessfulStatus s => s,
+        _ => fail('200 is successful'),
+      };
+      final response = SuccessfulResponse(ok, redirects: hops);
+      hops.add(Origin.parse('https://b.example')!);
+      expect(response.redirects, hasLength(1));
+      expect(() => response.redirects.add(hops.last), throwsUnsupportedError);
     });
   });
 }

@@ -1,55 +1,87 @@
 import 'dart:typed_data';
 
-import 'package:is_outcome_vocabulary/is_outcome_vocabulary.dart';
 import 'package:is_sign_in_vocabulary/is_sign_in_vocabulary.dart';
 import 'package:is_web_address_vocabulary/is_web_address_vocabulary.dart';
 
-import 'header_names.dart';
-
 /// What a [ProposedRequest] asks of its origin.
-enum Method { get, post, put, patch, delete }
+enum Method {
+  get,
+  post,
+  put,
+  patch,
+  delete;
 
-/// Whether [name] is a credential header (`authorization`,
-/// `proxy-authorization`, `cookie`, `x-api-key`): a sign-in's secret to
-/// add, never a tool's or a renderer's to write into the logbook.
-bool isCredentialHeader(String name) =>
-    _credentialHeaders.contains(name.toLowerCase());
-
-/// [headers], unmodifiable, or an [ArgumentError] when one of them is
-/// [isCredentialHeader], or when two names are the same ignoring case.
-///
-/// A credential is a sign-in's secret to add, so it must never be
-/// something a tool wrote and the logbook kept. Two names the same but
-/// for case, such as `content-type` and `Content-Type`, are one header to
-/// HTTP: a client sends only one of them, so the airlock could check one
-/// value while another is sent.
-Map<String, String> validatedHeaders(Map<String, String> headers) {
-  for (final name in headers.keys) {
-    if (isCredentialHeader(name)) {
-      throw ArgumentError.value(
-        name,
-        'headers',
-        "carries a credential, which is the sign-in's",
-      );
-    }
-  }
-  final repeated = headerNameRepeatedIgnoringCase(headers.keys);
-  if (repeated != null) {
-    throw ArgumentError.value(
-      repeated,
-      'headers',
-      'names a header already named, ignoring case',
-    );
-  }
-  return Map.unmodifiable(headers);
+  /// This method as one that may carry a body, or null for [get].
+  ChangingMethod? get changing => switch (this) {
+    get => null,
+    post => ChangingMethod.post,
+    put => ChangingMethod.put,
+    patch => ChangingMethod.patch,
+    delete => ChangingMethod.delete,
+  };
 }
 
-const _credentialHeaders = {
-  'authorization',
-  'proxy-authorization',
-  'cookie',
-  'x-api-key',
-};
+/// The methods that change something at the origin, and so may carry a
+/// [RequestBody]. A GET carries none: dart:io refuses one, with an error
+/// that repeats the body.
+enum ChangingMethod {
+  post(Method.post),
+  put(Method.put),
+  patch(Method.patch),
+  delete(Method.delete);
+
+  const ChangingMethod(this.method);
+
+  final Method method;
+}
+
+/// A request body's media type, sent as its `content-type`: a
+/// `type/subtype` with optional `; name=value` parameters, in visible
+/// ASCII with spaces and tabs only around a `;` or inside a quoted value,
+/// so dart:io can always send it.
+final class ContentType {
+  const ContentType._(this.value);
+
+  static const json = ContentType._('application/json');
+  static const formUrlEncoded = ContentType._(
+    'application/x-www-form-urlencoded',
+  );
+  static const textPlain = ContentType._('text/plain; charset=utf-8');
+
+  /// [raw] as a media type, or null unless it is `type/subtype` made of
+  /// HTTP tokens, each parameter a token `=` a token or a quoted string,
+  /// with no leading or trailing whitespace.
+  static ContentType? parse(String raw) =>
+      _mediaType.hasMatch(raw) ? ContentType._(raw) : null;
+
+  static const _token = r"[!#$%&'*+\-.^_`|~0-9A-Za-z]+";
+  static const _quoted = r'"(?:[\t \x21\x23-\x5b\x5d-\x7e]|\\[\t\x20-\x7e])*"';
+  static final _mediaType = RegExp(
+    '^$_token/$_token(?:[ \t]*;[ \t]*$_token=(?:$_token|$_quoted))*\$',
+  );
+
+  final String value;
+
+  @override
+  bool operator ==(Object other) =>
+      other is ContentType && other.value == value;
+
+  @override
+  int get hashCode => value.hashCode;
+
+  @override
+  String toString() => value;
+}
+
+/// What a [ProposedRequest] sends: [text], as [contentType]. A request
+/// carries no other header of the caller's; the driver sets `host` from
+/// the address and `authorization` from the sign-in.
+final class RequestBody {
+  const RequestBody(this.text, this.contentType);
+
+  final String text;
+  final ContentType contentType;
+}
 
 /// What of a 2xx response's body a [ProposedRequest] asks to keep. Every
 /// byte kept is recorded, so the airlock decides on this with the rest of
@@ -61,63 +93,337 @@ enum BodyToKeep { none, text, bytes }
 /// reaches a [CarriesOutWebRequests].
 ///
 /// [path] is appended to [origin]'s address. [signIn] names who it goes as;
-/// null sends under no sign-in. [headers] are [validatedHeaders]: never a
-/// credential, which is the sign-in's to add, and never two names the same
-/// ignoring case, so the header the airlock checks is the one sent.
+/// null sends under no sign-in. Nothing a caller can write here is a
+/// header: [body] carries the only one, its content type. Made by
+/// [ProposedRequest.get], which takes no body, or [ProposedRequest.change],
+/// so a GET with a body can't be built.
 final class ProposedRequest {
-  ProposedRequest(
-    this.origin, {
-    this.method = Method.get,
-    this.path = WebPath.root,
+  const ProposedRequest._(
+    this.origin,
+    this.method,
+    this.path,
     this.signIn,
-    Map<String, String> headers = const {},
     this.body,
-    this.keep = BodyToKeep.none,
-  }) : headers = validatedHeaders(headers);
+    this.keep,
+  );
+
+  /// A GET to [origin]: it carries no body.
+  const ProposedRequest.get(
+    Origin origin, {
+    WebPath path = WebPath.root,
+    SignIn? signIn,
+    BodyToKeep keep = BodyToKeep.none,
+  }) : this._(origin, Method.get, path, signIn, null, keep);
+
+  /// A request that changes something at [origin], with [method], carrying
+  /// [body] when there is one.
+  ProposedRequest.change(
+    Origin origin, {
+    required ChangingMethod method,
+    WebPath path = WebPath.root,
+    SignIn? signIn,
+    RequestBody? body,
+    BodyToKeep keep = BodyToKeep.none,
+  }) : this._(origin, method.method, path, signIn, body, keep);
 
   final Origin origin;
   final Method method;
   final WebPath path;
   final SignIn? signIn;
-  final Map<String, String> headers;
 
-  /// What reaches the destination. [WebResponse] keeps no copy of it,
+  /// What reaches the destination. A [WebResponse] keeps no copy of it,
   /// since the request itself is already in the logbook.
-  final String? body;
+  final RequestBody? body;
 
-  /// What of the response's body comes back in [WebResponse.body].
+  /// What of the response's body comes back in [SuccessfulResponse.body].
   final BodyToKeep keep;
 }
 
-/// A [ProposedRequest] the airlock granted, under [grantedPathPrefix]: what
-/// a [CarriesOutWebRequests] is given. Made only by [GrantedRequest.under].
-final class GrantedRequest {
-  const GrantedRequest._(this.proposed, this.grantedPathPrefix);
+/// Which redirects a [GrantedRequest] may follow, carried whole from the
+/// rule that granted it, so the driver confines a hop to exactly what was
+/// granted and never to something derived from it. A driver asks
+/// [GrantedRequest.decide], which gives the rule the request's own method.
+sealed class RedirectRule {
+  const RedirectRule();
 
-  /// [proposed], granted under [grantedPathPrefix] on its origin, or an
-  /// [ArgumentError] when that prefix doesn't cover its path. `/` grants
-  /// the whole site.
-  factory GrantedRequest.under(
-    ProposedRequest proposed,
-    PathPrefix grantedPathPrefix,
-  ) {
-    if (!grantedPathPrefix.covers(proposed.path)) {
-      throw ArgumentError.value(
-        proposed.path.value,
-        'proposed.path',
-        'is not under the granted prefix $grantedPathPrefix',
+  /// [GrantedRequest.decide], for a request sent with [method].
+  RedirectDecision _decideFor(Uri hop, Method method, int alreadyFollowed) {
+    final origin = _originOf(hop);
+    if (origin == null) {
+      return const RedirectNotFollowed(WhyNotFollowed.notAWebAddress);
+    }
+    final rule = switch (this) {
+      FollowsNoRedirect() => null,
+      final _FollowingRule rule => rule,
+    };
+    if (rule == null) {
+      return RedirectNotFollowed(WhyNotFollowed.noRedirectGranted, to: origin);
+    }
+    if (method != Method.get) {
+      return RedirectNotFollowed(WhyNotFollowed.notAGet, to: origin);
+    }
+    if (alreadyFollowed < 0 || alreadyFollowed >= rule._mostFollowed) {
+      return RedirectNotFollowed(WhyNotFollowed.tooManyRedirects, to: origin);
+    }
+    return rule._decideHop(hop, origin);
+  }
+}
+
+/// Follows no redirect: a 3xx answer is the response.
+final class FollowsNoRedirect extends RedirectRule {
+  const FollowsNoRedirect();
+
+  @override
+  bool operator ==(Object other) => other is FollowsNoRedirect;
+
+  @override
+  int get hashCode => (FollowsNoRedirect).hashCode;
+}
+
+/// A rule that follows some redirects: its own count, and its own check of
+/// a hop once [GrantedRequest.decide] has checked what every rule checks.
+sealed class _FollowingRule extends RedirectRule {
+  const _FollowingRule();
+
+  /// The most redirects this rule follows for one request.
+  int get _mostFollowed;
+
+  /// Whether this rule follows [hop], on [origin].
+  RedirectDecision _decideHop(Uri hop, Origin origin);
+}
+
+/// Follows up to [mostFollowed] redirects, each only to an address [under]
+/// covers, with no query, fragment or credentials, since the hop is sent
+/// with the request's sign-in. A hop can never leave [under]'s origin.
+final class RedirectsStayUnder extends _FollowingRule {
+  const RedirectsStayUnder(this.under);
+
+  /// The most redirects a request follows under one prefix.
+  static const mostFollowed = 3;
+
+  final AddressPrefix under;
+
+  @override
+  int get _mostFollowed => mostFollowed;
+
+  @override
+  RedirectDecision _decideHop(Uri hop, Origin origin) {
+    if (hop.hasQuery || hop.hasFragment || hop.userInfo.isNotEmpty) {
+      return RedirectNotFollowed(
+        WhyNotFollowed.carriesQueryFragmentOrCredentials,
+        to: origin,
       );
     }
-    return GrantedRequest._(proposed, grantedPathPrefix);
+    if (origin != under.origin) {
+      return RedirectNotFollowed(WhyNotFollowed.otherOrigin, to: origin);
+    }
+    final path = WebPath.parse(hop.path);
+    if (path == null) {
+      return RedirectNotFollowed(WhyNotFollowed.pathNotCheckable, to: origin);
+    }
+    if (!under.pathPrefix.covers(path)) {
+      return RedirectNotFollowed(WhyNotFollowed.outsidePrefix, to: origin);
+    }
+    return FollowRedirect._(
+      fetch: HopToFetch._(hop, origin),
+      sendsSignIn: true,
+    );
   }
 
-  final ProposedRequest proposed;
+  @override
+  bool operator ==(Object other) =>
+      other is RedirectsStayUnder && other.under == under;
 
-  /// The path prefix on the proposed origin this request was granted
-  /// under, which covers its path. A redirect that stays on that origin
-  /// must stay under it too; one to another origin is the driver's to
-  /// allow as before.
-  final PathPrefix grantedPathPrefix;
+  @override
+  int get hashCode => under.hashCode;
+}
+
+/// Follows exactly one redirect, the first, to [to], another site that
+/// serves a signed download: the address carries its own permission in its
+/// query, so the hop is fetched with no sign-in. The one rule that follows a
+/// hop with a query, so [to] is always https:
+/// over http the token would cross the network readable.
+final class RedirectsTo extends _FollowingRule {
+  const RedirectsTo._(this.to);
+
+  /// Redirects to [to], or null unless [to] is https.
+  static RedirectsTo? of(Origin to) =>
+      to.value.isScheme('https') ? RedirectsTo._(to) : null;
+
+  final Origin to;
+
+  @override
+  int get _mostFollowed => 1;
+
+  @override
+  RedirectDecision _decideHop(Uri hop, Origin origin) {
+    if (origin != to) {
+      return RedirectNotFollowed(WhyNotFollowed.otherOrigin, to: origin);
+    }
+    if (hop.hasFragment || hop.userInfo.isNotEmpty) {
+      return RedirectNotFollowed(
+        WhyNotFollowed.carriesQueryFragmentOrCredentials,
+        to: origin,
+      );
+    }
+    return FollowRedirect._(
+      fetch: HopToFetch._(hop, origin),
+      sendsSignIn: false,
+    );
+  }
+
+  @override
+  bool operator ==(Object other) => other is RedirectsTo && other.to == to;
+
+  @override
+  int get hashCode => to.hashCode;
+}
+
+/// [hop]'s http(s) site, or null when it is not an absolute http(s)
+/// address. A site carries no query or credentials, so it is safe to record
+/// whatever the hop carried.
+Origin? _originOf(Uri hop) {
+  final port = _portOf(hop);
+  if (port == null) return null;
+  return Origin.parse(
+    Uri(scheme: hop.scheme, host: hop.host, port: port).toString(),
+  );
+}
+
+/// [uri]'s port, or null when it is too large to be one. [Uri.tryParse]
+/// accepts such a port and [Uri.port] then throws, so a hop the rule should
+/// answer for would throw instead.
+int? _portOf(Uri uri) {
+  try {
+    return uri.port;
+  } on FormatException {
+    return null;
+  }
+}
+
+/// What a driver does with one redirect: [FollowRedirect] or
+/// [RedirectNotFollowed].
+sealed class RedirectDecision {
+  const RedirectDecision();
+}
+
+/// Follow the redirect: request [fetch], with the request's sign-in only
+/// when [sendsSignIn], and record it as `fetch.site`. Made only by
+/// [GrantedRequest.decide].
+final class FollowRedirect extends RedirectDecision {
+  const FollowRedirect._({required this.fetch, required this.sendsSignIn});
+
+  final HopToFetch fetch;
+  final bool sendsSignIn;
+}
+
+/// The address a driver fetches for a followed redirect. [uri] is the whole
+/// address, to send and never to write down, since a path or a query can
+/// carry a token however it is encoded. [site] is what is recorded, and
+/// [toString] is the site too, so writing a hop into a log or an error
+/// writes no token.
+final class HopToFetch {
+  const HopToFetch._(this.uri, this.site);
+
+  final Uri uri;
+  final Origin site;
+
+  @override
+  String toString() => site.toString();
+}
+
+/// Why a driver did not follow a redirect.
+enum WhyNotFollowed {
+  /// The grant follows no redirect.
+  noRedirectGranted,
+
+  /// The hop is not an absolute http(s) address.
+  notAWebAddress,
+
+  /// The hop carries a query, fragment or credentials, where a signed
+  /// address keeps its token.
+  carriesQueryFragmentOrCredentials,
+
+  /// The hop is on another origin than the grant stays under.
+  otherOrigin,
+
+  /// The hop is on the grant's origin, outside its path prefix.
+  outsidePrefix,
+
+  /// The hop is on the grant's origin, but its path is not one this
+  /// vocabulary can check against a prefix: a `..`, an escape a parser
+  /// would rewrite, or anything else `WebPath.parse` refuses.
+  pathNotCheckable,
+
+  /// The request was not a [Method.get]; a driver follows only those.
+  notAGet,
+
+  /// The 3xx named no address to go to.
+  noLocation,
+
+  /// The request's sign-in is not for the hop's origin.
+  signInNotForOrigin,
+
+  /// The hop is outside the paths the request's sign-in is pinned to on
+  /// its origin: the credential's own limit, apart from the grant's.
+  outsideSignInPins,
+
+  /// The rule had already followed as many redirects as it follows.
+  tooManyRedirects,
+}
+
+/// A redirect a driver did not follow: [why], said by the driver, never by
+/// the site, and the site [to] it pointed at when it was a web address.
+/// The rest of where it pointed is not recorded, since a signed address
+/// carries its token there.
+final class RedirectNotFollowed extends RedirectDecision {
+  const RedirectNotFollowed(this.why, {this.to});
+
+  final WhyNotFollowed why;
+  final Origin? to;
+
+  @override
+  bool operator ==(Object other) =>
+      other is RedirectNotFollowed && other.why == why && other.to == to;
+
+  @override
+  int get hashCode => Object.hash(why, to);
+}
+
+/// A [ProposedRequest] the airlock granted, following [redirects]: what a
+/// [CarriesOutWebRequests] is given. Made only by [GrantedRequest.under].
+final class GrantedRequest {
+  const GrantedRequest._(this.proposed, this.redirects);
+
+  /// [proposed], granted to follow [redirects], or null when [redirects]
+  /// stays under a prefix that doesn't cover [proposed] itself, or
+  /// redirects to [proposed]'s own origin, where a hop without its sign-in
+  /// would escape what a prefix confines.
+  static GrantedRequest? under(
+    ProposedRequest proposed,
+    RedirectRule redirects,
+  ) => switch (redirects) {
+    RedirectsStayUnder(:final under)
+        when !under.covers(proposed.origin, proposed.path) =>
+      null,
+    RedirectsTo(:final to) when to == proposed.origin => null,
+    FollowsNoRedirect() ||
+    RedirectsStayUnder() ||
+    RedirectsTo() => GrantedRequest._(proposed, redirects),
+  };
+
+  final ProposedRequest proposed;
+  final RedirectRule redirects;
+
+  /// Whether the driver may follow a redirect to [hop], the absolute
+  /// address it points to, having already followed [alreadyFollowed]: a
+  /// [FollowRedirect] saying what to fetch and record, or a
+  /// [RedirectNotFollowed] saying why not. Only a [Method.get] is followed,
+  /// since following another would send its body again, and its method is
+  /// [proposed]'s own, never one the driver passes; and never past the
+  /// rule's own count.
+  RedirectDecision decide(Uri hop, {required int alreadyFollowed}) =>
+      redirects._decideFor(hop, proposed.method, alreadyFollowed);
 }
 
 /// A response's body, as its [ProposedRequest.keep] asked.
@@ -125,8 +431,7 @@ sealed class ResponseBody {
   const ResponseBody();
 }
 
-/// Nothing kept: [BodyToKeep.none] was asked, or [WebResponse.status] was
-/// not 2xx.
+/// Nothing kept: [BodyToKeep.none] was asked.
 final class NoBody extends ResponseBody {
   const NoBody();
 }
@@ -140,84 +445,135 @@ final class TextBody extends ResponseBody {
 }
 
 /// The body's exact bytes, such as a .docx's zip, for [BodyToKeep.bytes].
+/// A copy, unmodifiable, so a buffer the caller reuses can't change it.
 final class BytesBody extends ResponseBody {
-  const BytesBody(this.bytes);
+  BytesBody(Uint8List bytes)
+    : bytes = Uint8List.fromList(bytes).asUnmodifiableView();
 
   final Uint8List bytes;
 }
 
-/// Where a followed redirect ended up: an http(s) address with no query,
-/// fragment or credentials, since a pre-authenticated download address
-/// carries its token in the query and the logbook must never hold it.
-final class RedirectedTo {
-  const RedirectedTo._(this.value);
+/// A response's HTTP status, 100 to 599: a [SuccessfulStatus] for 2xx, a
+/// [RedirectStatus] for 3xx and an [UnsuccessfulStatus] for any other.
+sealed class ResponseStatus {
+  const ResponseStatus._(this.code);
 
-  /// [address] with its query, fragment and credentials dropped, or null
-  /// when it is not an http(s) address.
-  static RedirectedTo? of(Uri address) {
-    final site = Uri(
-      scheme: address.scheme,
-      host: address.host,
-      port: address.port,
-    );
-    if (Origin.parse(site.toString()) == null) return null;
-    return RedirectedTo._(site.replace(path: address.path));
-  }
+  /// [code] as a status, or null when it is outside 100 to 599.
+  static ResponseStatus? parse(int code) => switch (code) {
+    >= 200 && < 300 => SuccessfulStatus._(code),
+    >= 300 && < 400 => RedirectStatus._(code),
+    >= 100 && < 600 => UnsuccessfulStatus._(code),
+    _ => null,
+  };
 
-  /// [raw] as a recorded redirect, or null unless it is already an http(s)
-  /// address with no query, fragment or credentials.
-  static RedirectedTo? parse(String raw) {
-    final uri = Uri.tryParse(raw);
-    if (uri == null ||
-        uri.hasQuery ||
-        uri.hasFragment ||
-        uri.userInfo.isNotEmpty) {
-      return null;
-    }
-    return of(uri);
-  }
-
-  final Uri value;
+  final int code;
 
   @override
   bool operator ==(Object other) =>
-      other is RedirectedTo && other.value == value;
+      other is ResponseStatus && other.code == code;
+
+  @override
+  int get hashCode => code.hashCode;
+
+  @override
+  String toString() => '$code';
+}
+
+/// A 2xx status.
+final class SuccessfulStatus extends ResponseStatus {
+  const SuccessfulStatus._(super.code) : super._();
+}
+
+/// A 3xx status. A 304 Not Modified is one too: it answers only a
+/// conditional request, which a caller can't send (it writes no headers), so
+/// a driver that sees one reports it as a [RedirectNotFollowedResponse] with
+/// [WhyNotFollowed.noLocation].
+final class RedirectStatus extends ResponseStatus {
+  const RedirectStatus._(super.code) : super._();
+}
+
+/// A 1xx, 4xx or 5xx status.
+final class UnsuccessfulStatus extends ResponseStatus {
+  const UnsuccessfulStatus._(super.code) : super._();
+}
+
+/// The site's answer to a [GrantedRequest], after the [redirects] the
+/// driver followed. A refused sign-in, where nothing was sent, is not
+/// this: it is a `NothingRan`.
+sealed class WebResponse {
+  WebResponse(List<Origin> redirects)
+    : redirects = List.unmodifiable(redirects);
+
+  ResponseStatus get status;
+
+  /// The site each followed redirect led to, in order, the last being where
+  /// [status] came from: a site only, since a redirect's path or query can
+  /// carry a token however it is encoded. Empty when none was followed.
+  final List<Origin> redirects;
+}
+
+/// The id a destination gave what a request created, such as a message's
+/// id or a new resource's path, in the destination's own form, which only
+/// that destination's API defines. Never empty.
+final class CreatedId {
+  const CreatedId._(this.value);
+
+  /// [raw] as a created id, or null when it is empty.
+  static CreatedId? parse(String raw) => raw.isEmpty ? null : CreatedId._(raw);
+
+  final String value;
+
+  @override
+  bool operator ==(Object other) => other is CreatedId && other.value == value;
 
   @override
   int get hashCode => value.hashCode;
 
   @override
-  String toString() => value.toString();
+  String toString() => value;
 }
 
-/// The site's response to a [GrantedRequest]: [status], and either
-/// [created] (the id the destination made of it, when it made one) or
-/// [refusedBecause] (why, in the site's own words, when [status] was not
-/// 2xx).
-///
-/// [body] is what [ProposedRequest.keep] asked for, only for a 2xx [status].
-/// [redirects] are the hops the driver followed to reach the response. A
-/// refused sign-in, where nothing was sent, is [NothingRan], not this.
-final class WebResponse {
-  const WebResponse({
-    required this.status,
+/// A 2xx answer: [created] is the id the destination made, when it made
+/// one, and [body] is what [ProposedRequest.keep] asked for.
+final class SuccessfulResponse extends WebResponse {
+  SuccessfulResponse(
+    this.status, {
     this.created,
-    this.refusedBecause,
     this.body = const NoBody(),
-    this.redirects = const [],
-  });
+    List<Origin> redirects = const [],
+  }) : super(redirects);
 
-  final int status;
-  final String? created;
-
-  /// Why the destination refused a non-2xx [status], in its own words,
-  /// so a reader can say why without reaching into a log only the
-  /// driver's host can see.
-  final String? refusedBecause;
-
+  @override
+  final SuccessfulStatus status;
+  final CreatedId? created;
   final ResponseBody body;
+}
 
-  /// Each address a followed redirect led to, in order, the last being
-  /// where [status] and [body] came from. Empty when none was followed.
-  final List<RedirectedTo> redirects;
+/// A 3xx answer the driver did not follow, and [notFollowed], the driver's
+/// reason. No body is kept.
+final class RedirectNotFollowedResponse extends WebResponse {
+  RedirectNotFollowedResponse(
+    this.status,
+    this.notFollowed, {
+    List<Origin> redirects = const [],
+  }) : super(redirects);
+
+  @override
+  final RedirectStatus status;
+  final RedirectNotFollowed notFollowed;
+}
+
+/// A 1xx, 4xx or 5xx answer. [refusedBecause] is why, in the site's own
+/// words, so a reader can say why without a log only the driver's host can
+/// see. No body is kept.
+final class UnsuccessfulResponse extends WebResponse {
+  UnsuccessfulResponse(
+    this.status, {
+    this.refusedBecause,
+    List<Origin> redirects = const [],
+  }) : super(redirects);
+
+  @override
+  final UnsuccessfulStatus status;
+  final String? refusedBecause;
 }

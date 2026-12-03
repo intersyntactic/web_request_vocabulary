@@ -34,8 +34,9 @@ import 'web.dart';
 /// with no `done`: no [WebResponse] case is a 3xx that was followed, and
 /// since only a GET follows, nothing done at the origin is left unknown.
 ///
-/// A hop fetched with no sign-in is answered by a site that isn't the
-/// sign-in's API. An [UnsuccessfulResponse] from it carries no
+/// A hop that [FollowRedirect.sendsSignIn] says goes without the sign-in
+/// is answered by a site that isn't the sign-in's API, whether or not the
+/// request has a sign-in. An [UnsuccessfulResponse] from it carries no
 /// [UnsuccessfulResponse.refusedBecause], and the driver writes its error
 /// body nowhere else: that hop's address is its permission, and a site's
 /// error can repeat the address it was asked for. A [SuccessfulResponse]

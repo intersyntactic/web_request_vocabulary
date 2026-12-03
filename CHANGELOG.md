@@ -41,7 +41,8 @@ Breaking, wire included.
   so neither is ever recorded. `encodeRedirectedTo` and
   `decodeRedirectedTo` are gone with it.
 - `WebResponse` is sealed: `SuccessfulResponse` (a 2xx `SuccessfulStatus`,
-  `created`, `body`), `RedirectNotFollowedResponse` (a 3xx
+  `created`, now a `CreatedId`, which `CreatedId.parse` refuses empty, and
+  `body`), `RedirectNotFollowedResponse` (a 3xx
   `RedirectStatus` and the driver's `RedirectNotFollowed`, which records
   only the hop's site) or `UnsuccessfulResponse` (a 1xx, 4xx or 5xx
   `UnsuccessfulStatus`, `refusedBecause` in the site's words). From a hop

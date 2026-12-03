@@ -255,6 +255,27 @@ void main() {
         _formatNaming('request.redirects'),
       );
     });
+
+    test('refuses a rule that redirects to the request\'s own origin', () {
+      final granted = GrantedRequest.under(
+        proposed,
+        const FollowsNoRedirect(),
+      )!;
+      expect(
+        () => decodeGrantedRequest(
+          _with(encodeGrantedRequest(granted), {
+            'redirects': encodeRedirectRule(RedirectsTo.of(origin)!),
+          }),
+        ),
+        throwsA(
+          isA<FormatException>().having(
+            (e) => e.message,
+            'message',
+            'request.redirects: cannot be granted to this request',
+          ),
+        ),
+      );
+    });
   });
 
   group('RedirectRule', () {
@@ -354,7 +375,7 @@ void main() {
           encodeWebResponse(
             SuccessfulResponse(
               _successful(201),
-              created: 'id-1',
+              created: CreatedId.parse('id-1'),
               body: const TextBody('ok'),
               redirects: [hop],
             ),
@@ -364,9 +385,26 @@ void main() {
       expect(decoded, isA<SuccessfulResponse>());
       final successful = decoded as SuccessfulResponse; // cast-ok: just checked
       expect(successful.status.code, 201);
-      expect(successful.created, 'id-1');
+      expect(successful.created, CreatedId.parse('id-1'));
       expect(successful.body, isA<TextBody>());
       expect(successful.redirects, [hop]);
+    });
+
+    test('refuses an empty created id', () {
+      expect(
+        () => decodeWebResponse({
+          'outcome': 'successful',
+          'status': 201,
+          'created': '',
+        }),
+        throwsA(
+          isA<FormatException>().having(
+            (e) => e.message,
+            'message',
+            'webResponse.created: empty',
+          ),
+        ),
+      );
     });
 
     for (final notFollowed in [

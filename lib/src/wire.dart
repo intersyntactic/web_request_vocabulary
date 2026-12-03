@@ -165,7 +165,7 @@ GrantedRequest decodeGrantedRequest(Object? json, [String field = 'request']) =>
         '$field.redirects',
       );
       return GrantedRequest.under(_proposedFrom(map, field), redirects) ??
-          _refused('$field.redirects', 'does not cover the request it grants');
+          _refused('$field.redirects', 'cannot be granted to this request');
     });
 
 ProposedRequest _proposedFrom(Map<String, Object?> map, String field) {
@@ -294,7 +294,7 @@ Object? encodeWebResponse(WebResponse response) => {
   ...switch (response) {
     SuccessfulResponse(:final created, :final body) => {
       'outcome': 'successful',
-      'created': ?created,
+      'created': ?created?.value,
       if (body is! NoBody) 'body': encodeResponseBody(body),
     },
     RedirectNotFollowedResponse(:final notFollowed) => {
@@ -342,16 +342,20 @@ WebResponse _webResponse(Object? json, String field) {
   };
 }
 
-SuccessfulResponse _successful(Map<String, Object?> map, String field) =>
-    SuccessfulResponse(
-      _status<SuccessfulStatus>(map, field) ??
-          _refused('$field.status', 'not 2xx'),
-      created: _optionalString(map['created'], '$field.created'),
-      body: map.containsKey('body')
-          ? decodeResponseBody(map['body'], '$field.body')
-          : const NoBody(),
-      redirects: _redirects(map, field),
-    );
+SuccessfulResponse _successful(
+  Map<String, Object?> map,
+  String field,
+) => SuccessfulResponse(
+  _status<SuccessfulStatus>(map, field) ?? _refused('$field.status', 'not 2xx'),
+  created: switch (_optionalString(map['created'], '$field.created')) {
+    null => null,
+    final raw => CreatedId.parse(raw) ?? _refused('$field.created', 'empty'),
+  },
+  body: map.containsKey('body')
+      ? decodeResponseBody(map['body'], '$field.body')
+      : const NoBody(),
+  redirects: _redirects(map, field),
+);
 
 RedirectNotFollowedResponse _notFollowed(
   Map<String, Object?> map,

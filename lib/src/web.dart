@@ -512,6 +512,27 @@ sealed class WebResponse {
   final List<Origin> redirects;
 }
 
+/// The id a destination gave what a request created, such as a message's
+/// id or a new resource's path, in the destination's own form, which only
+/// that destination's API defines. Never empty.
+final class CreatedId {
+  const CreatedId._(this.value);
+
+  /// [raw] as a created id, or null when it is empty.
+  static CreatedId? parse(String raw) => raw.isEmpty ? null : CreatedId._(raw);
+
+  final String value;
+
+  @override
+  bool operator ==(Object other) => other is CreatedId && other.value == value;
+
+  @override
+  int get hashCode => value.hashCode;
+
+  @override
+  String toString() => value;
+}
+
 /// A 2xx answer: [created] is the id the destination made, when it made
 /// one, and [body] is what [ProposedRequest.keep] asked for.
 final class SuccessfulResponse extends WebResponse {
@@ -524,7 +545,7 @@ final class SuccessfulResponse extends WebResponse {
 
   @override
   final SuccessfulStatus status;
-  final String? created;
+  final CreatedId? created;
   final ResponseBody body;
 }
 

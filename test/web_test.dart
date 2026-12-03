@@ -96,6 +96,7 @@ void main() {
       expect(
         const FollowsNoRedirect().decide(
           Uri.parse('https://graph.example.com/v1.0/drives/d/x?t=1'),
+          method: Method.get,
           alreadyFollowed: 0,
         ),
         RedirectNotFollowed(WhyNotFollowed.noRedirectGranted, to: origin),
@@ -112,6 +113,7 @@ void main() {
       const address = 'https://graph.example.com/v1.0/drives/d/x';
       final follow = switch (rule.decide(
         Uri.parse(address),
+        method: Method.get,
         alreadyFollowed: 2,
       )) {
         final FollowRedirect follow => follow,
@@ -201,7 +203,7 @@ void main() {
     ]) {
       test('does not follow $what, saying why', () {
         expect(
-          rule.decide(Uri.parse(hop), alreadyFollowed: 0),
+          rule.decide(Uri.parse(hop), method: Method.get, alreadyFollowed: 0),
           RedirectNotFollowed(why, to: to),
         );
       });
@@ -211,7 +213,7 @@ void main() {
   group('RedirectsTo', () {
     // The measured shape of Graph's /content redirect (issue 10).
     final sharepoint = Origin.parse('https://tenant.sharepoint.example')!;
-    final rule = RedirectsTo(sharepoint);
+    final rule = RedirectsTo.of(sharepoint)!;
     const signed =
         'https://tenant.sharepoint.example/sites/team/_layouts/15/download.aspx'
         '?UniqueId=u&Translate=false&tempauth=SECRET&ApiVersion=2.0';
@@ -220,6 +222,7 @@ void main() {
         'sign-in, recorded as the bare site', () {
       final follow = switch (rule.decide(
         Uri.parse(signed),
+        method: Method.get,
         alreadyFollowed: 0,
       )) {
         final FollowRedirect follow => follow,
@@ -278,7 +281,11 @@ void main() {
     ]) {
       test('does not follow $what, saying why', () {
         expect(
-          rule.decide(Uri.parse(hop), alreadyFollowed: alreadyFollowed),
+          rule.decide(
+            Uri.parse(hop),
+            method: Method.get,
+            alreadyFollowed: alreadyFollowed,
+          ),
           RedirectNotFollowed(why, to: to),
         );
       });
@@ -288,7 +295,7 @@ void main() {
       expect(
         GrantedRequest.under(
           ProposedRequest(sharepoint),
-          RedirectsTo(sharepoint),
+          RedirectsTo.of(sharepoint)!,
         ),
         isNull,
       );
@@ -300,6 +307,85 @@ void main() {
         rule,
       );
     });
+
+    test('is only ever https, since its query is a credential', () {
+      expect(
+        RedirectsTo.of(Origin.parse('http://tenant.sharepoint.example')!),
+        isNull,
+      );
+    });
+  });
+
+  group('every rule', () {
+    final sharepoint = Origin.parse('https://tenant.sharepoint.example')!;
+    final rules = <(RedirectRule, String)>[
+      (RedirectsStayUnder(drive), 'https://graph.example.com/v1.0/drives/d/x'),
+      (
+        RedirectsTo.of(sharepoint)!,
+        'https://tenant.sharepoint.example/x?tempauth=t',
+      ),
+    ];
+
+    for (final (rule, hop) in rules) {
+      for (final method in Method.values.where((m) => m != Method.get)) {
+        test('${rule.runtimeType} follows no ${method.name}, since its body '
+            'would be sent again', () {
+          expect(
+            rule.decide(Uri.parse(hop), method: method, alreadyFollowed: 0),
+            isA<RedirectNotFollowed>().having(
+              (n) => n.why,
+              'why',
+              WhyNotFollowed.notAGet,
+            ),
+          );
+        });
+      }
+
+      test('${rule.runtimeType} refuses a negative count', () {
+        expect(
+          rule.decide(Uri.parse(hop), method: Method.get, alreadyFollowed: -1),
+          isA<RedirectNotFollowed>().having(
+            (n) => n.why,
+            'why',
+            WhyNotFollowed.tooManyRedirects,
+          ),
+        );
+      });
+    }
+
+    test('RedirectsStayUnder stops at its own count', () {
+      final rule = RedirectsStayUnder(drive);
+      final hop = Uri.parse('https://graph.example.com/v1.0/drives/d/x');
+      expect(
+        rule.decide(
+          hop,
+          method: Method.get,
+          alreadyFollowed: RedirectsStayUnder.mostFollowed - 1,
+        ),
+        isA<FollowRedirect>(),
+      );
+      expect(
+        rule.decide(
+          hop,
+          method: Method.get,
+          alreadyFollowed: RedirectsStayUnder.mostFollowed,
+        ),
+        RedirectNotFollowed(WhyNotFollowed.tooManyRedirects, to: origin),
+      );
+    });
+
+    for (final hop in [
+      'https://graph.example.com/v1.0/drives/d/%2e%2e%2fsecret',
+      'https://graph.example.com/v1.0/drives/d/%2E%2E%5Csecret',
+    ]) {
+      test('an escaped dot-dot is not checkable, so not followed: $hop', () {
+        expect(
+          RedirectsStayUnder(drive)
+              .decide(Uri.parse(hop), method: Method.get, alreadyFollowed: 0),
+          RedirectNotFollowed(WhyNotFollowed.pathNotCheckable, to: origin),
+        );
+      });
+    }
   });
 
   group('RedirectedTo.parse', () {

@@ -141,7 +141,10 @@ ProposedRequest _proposedFrom(Map<String, Object?> map, String field) =>
           : WebPath.root,
       signIn: map['signIn'] == null
           ? null
-          : decodeSignIn(map['signIn'], '$field.signIn'),
+          // Parsed here, not with decodeSignIn, whose refusal repeats the
+          // value it refused.
+          : SignIn.parse(_string(map['signIn'], '$field.signIn')) ??
+                _refused('$field.signIn', 'not a sign-in'),
       body: map['body'] == null
           ? null
           : decodeRequestBody(map['body'], '$field.body'),
@@ -169,9 +172,9 @@ RedirectRule decodeRedirectRule(Object? json, [String field = 'redirects']) {
     'stayUnder' when !map.containsKey('to') => RedirectsStayUnder(
       decodeAddressPrefix(map['under'], '$field.under'),
     ),
-    'to' when !map.containsKey('under') => RedirectsTo(
-      decodeOrigin(map['to'], '$field.to'),
-    ),
+    'to' when !map.containsKey('under') =>
+      RedirectsTo.of(decodeOrigin(map['to'], '$field.to')) ??
+          _refused('$field.to', 'not an https site'),
     'none' ||
     'stayUnder' ||
     'to' => _refused(field, 'carries a field its rule does not'),

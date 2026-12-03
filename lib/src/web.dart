@@ -94,11 +94,39 @@ final class ProposedRequest {
 sealed class RedirectRule {
   const RedirectRule();
 
+  /// The most redirects this rule follows for one request.
+  int get _mostFollowed;
+
   /// Whether the driver may follow a redirect to [hop], the absolute
-  /// address it points to, having already followed [alreadyFollowed]: a
-  /// [FollowRedirect] saying what to fetch and record, or a
-  /// [RedirectNotFollowed] saying why not.
-  RedirectDecision decide(Uri hop, {required int alreadyFollowed});
+  /// address it points to, for a request sent with [method], having
+  /// already followed [alreadyFollowed]: a [FollowRedirect] saying what to
+  /// fetch and record, or a [RedirectNotFollowed] saying why not. Only a
+  /// [Method.get] is followed, since following another would send its body
+  /// again; and never past the rule's own count.
+  RedirectDecision decide(
+    Uri hop, {
+    required Method method,
+    required int alreadyFollowed,
+  }) {
+    final origin = _originOf(hop);
+    if (origin == null) {
+      return const RedirectNotFollowed(WhyNotFollowed.notAWebAddress);
+    }
+    if (this case FollowsNoRedirect()) {
+      return RedirectNotFollowed(WhyNotFollowed.noRedirectGranted, to: origin);
+    }
+    if (method != Method.get) {
+      return RedirectNotFollowed(WhyNotFollowed.notAGet, to: origin);
+    }
+    if (alreadyFollowed < 0 || alreadyFollowed >= _mostFollowed) {
+      return RedirectNotFollowed(WhyNotFollowed.tooManyRedirects, to: origin);
+    }
+    return _decide(hop, origin);
+  }
+
+  /// Whether this rule follows [hop], on [origin], once [decide] has
+  /// checked what every rule checks.
+  RedirectDecision _decide(Uri hop, Origin origin);
 }
 
 /// Follows no redirect: a 3xx answer is the response.
@@ -106,8 +134,11 @@ final class FollowsNoRedirect extends RedirectRule {
   const FollowsNoRedirect();
 
   @override
-  RedirectDecision decide(Uri hop, {required int alreadyFollowed}) =>
-      RedirectNotFollowed(WhyNotFollowed.noRedirectGranted, to: _originOf(hop));
+  int get _mostFollowed => 0;
+
+  @override
+  RedirectDecision _decide(Uri hop, Origin origin) =>
+      RedirectNotFollowed(WhyNotFollowed.noRedirectGranted, to: origin);
 
   @override
   bool operator ==(Object other) => other is FollowsNoRedirect;
@@ -116,20 +147,23 @@ final class FollowsNoRedirect extends RedirectRule {
   int get hashCode => (FollowsNoRedirect).hashCode;
 }
 
-/// Follows a redirect only to an address [under] covers, with no query,
-/// fragment or credentials, since a signed address carries its token there
-/// and the hop is recorded. A hop can never leave [under]'s origin.
+/// Follows up to [mostFollowed] redirects, each only to an address [under]
+/// covers, with no query, fragment or credentials, since a signed address
+/// carries its token there and the hop is recorded. A hop can never leave
+/// [under]'s origin.
 final class RedirectsStayUnder extends RedirectRule {
   const RedirectsStayUnder(this.under);
+
+  /// The most redirects a request follows under one prefix.
+  static const mostFollowed = 3;
 
   final AddressPrefix under;
 
   @override
-  RedirectDecision decide(Uri hop, {required int alreadyFollowed}) {
-    final origin = _originOf(hop);
-    if (origin == null) {
-      return const RedirectNotFollowed(WhyNotFollowed.notAWebAddress);
-    }
+  int get _mostFollowed => mostFollowed;
+
+  @override
+  RedirectDecision _decide(Uri hop, Origin origin) {
     if (hop.hasQuery || hop.hasFragment || hop.userInfo.isNotEmpty) {
       return RedirectNotFollowed(
         WhyNotFollowed.carriesQueryFragmentOrCredentials,
@@ -141,7 +175,10 @@ final class RedirectsStayUnder extends RedirectRule {
     }
     final path = WebPath.parse(hop.path);
     final to = RedirectedTo.parse(hop.toString());
-    if (path == null || to == null || !under.pathPrefix.covers(path)) {
+    if (path == null || to == null) {
+      return RedirectNotFollowed(WhyNotFollowed.pathNotCheckable, to: origin);
+    }
+    if (!under.pathPrefix.covers(path)) {
       return RedirectNotFollowed(WhyNotFollowed.outsidePrefix, to: origin);
     }
     return FollowRedirect._(fetch: hop, record: to, sendsSignIn: true);
@@ -159,21 +196,22 @@ final class RedirectsStayUnder extends RedirectRule {
 /// serves a signed download: the address carries its own permission in its
 /// query, so the hop is fetched with no sign-in, and recorded as the bare
 /// site, since its query holds the token and its path can name a person.
-/// The one rule that follows a hop with a query.
+/// The one rule that follows a hop with a query, so [to] is always https:
+/// over http the token would cross the network readable.
 final class RedirectsTo extends RedirectRule {
-  const RedirectsTo(this.to);
+  const RedirectsTo._(this.to);
+
+  /// Redirects to [to], or null unless [to] is https.
+  static RedirectsTo? of(Origin to) =>
+      to.value.isScheme('https') ? RedirectsTo._(to) : null;
 
   final Origin to;
 
   @override
-  RedirectDecision decide(Uri hop, {required int alreadyFollowed}) {
-    final origin = _originOf(hop);
-    if (origin == null) {
-      return const RedirectNotFollowed(WhyNotFollowed.notAWebAddress);
-    }
-    if (alreadyFollowed > 0) {
-      return RedirectNotFollowed(WhyNotFollowed.tooManyRedirects, to: origin);
-    }
+  int get _mostFollowed => 1;
+
+  @override
+  RedirectDecision _decide(Uri hop, Origin origin) {
     if (origin != to) {
       return RedirectNotFollowed(WhyNotFollowed.otherOrigin, to: origin);
     }
@@ -246,6 +284,11 @@ enum WhyNotFollowed {
   /// The hop is on the grant's origin, outside its path prefix.
   outsidePrefix,
 
+  /// The hop is on the grant's origin, but its path is not one this
+  /// vocabulary can check against a prefix: a `..`, an escape a parser
+  /// would rewrite, or anything else `WebPath.parse` refuses.
+  pathNotCheckable,
+
   /// The request was not a [Method.get]; a driver follows only those.
   notAGet,
 
@@ -259,7 +302,7 @@ enum WhyNotFollowed {
   /// its origin: the credential's own limit, apart from the grant's.
   outsideSignInPins,
 
-  /// The driver had already followed as many redirects as it follows.
+  /// The rule had already followed as many redirects as it follows.
   tooManyRedirects,
 }
 

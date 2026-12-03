@@ -72,12 +72,23 @@ class _LeakyParts extends RecursiveAstVisitor<void> {
   void visitMethodInvocation(MethodInvocation node) {
     if (node.methodName.name == '_refused') {
       final arguments = node.argumentList.arguments;
-      if (arguments.length != 2 ||
-          arguments.last is! SimpleStringLiteral &&
-              arguments.last is! AdjacentStrings) {
-        found.add(node.toSource());
-      } else if (arguments.last case AdjacentStrings(:final strings)
-          when strings.any((s) => s is! SimpleStringLiteral)) {
+      // The field path is the `field` parameter itself, or a string whose
+      // interpolations the visitor above already holds to field and i.
+      final fieldIsPath = switch (arguments.firstOrNull) {
+        SimpleIdentifier(name: 'field') ||
+        SimpleStringLiteral() ||
+        StringInterpolation() => true,
+        _ => false,
+      };
+      // The description is a plain literal, adjacent pieces included.
+      final whatIsLiteral = switch (arguments.lastOrNull) {
+        SimpleStringLiteral() => true,
+        AdjacentStrings(:final strings) => strings.every(
+          (s) => s is SimpleStringLiteral,
+        ),
+        _ => false,
+      };
+      if (arguments.length != 2 || !fieldIsPath || !whatIsLiteral) {
         found.add(node.toSource());
       }
     }
@@ -121,6 +132,8 @@ void bad(String field, String raw, String what) {
   _refused('$raw', 'plain');
   _refused(field, 'a ' 'b $raw');
   final s = 'echo ${raw.length}';
+  _refused(raw, 'not a method');
+  _refused(raw.toString(), 'plain');
 }
 '''),
       unorderedEquals([
@@ -131,6 +144,8 @@ void bad(String field, String raw, String what) {
         r'$raw',
         "_refused(field, 'a ' 'b \$raw')",
         r'${raw.length}',
+        "_refused(raw, 'not a method')",
+        "_refused(raw.toString(), 'plain')",
       ]),
     );
   });

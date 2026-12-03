@@ -151,7 +151,7 @@ void main() {
     for (final rule in [
       const FollowsNoRedirect(),
       RedirectsStayUnder(under),
-      RedirectsTo(Origin.parse('https://tenant.sharepoint.example')!),
+      RedirectsTo.of(Origin.parse('https://tenant.sharepoint.example')!)!,
     ]) {
       test('round-trips with ${rule.runtimeType}', () {
         final granted = GrantedRequest.under(proposed, rule)!;
@@ -236,6 +236,22 @@ void main() {
           'to': 'https://a.example/x?tempauth=t',
         }),
         _formatNaming('redirects.to'),
+      );
+    });
+
+    test('refuses "to" an http site', () {
+      expect(
+        () => decodeRedirectRule({
+          'rule': 'to',
+          'to': 'http://tenant.sharepoint.example',
+        }),
+        throwsA(
+          isA<FormatException>().having(
+            (e) => e.message,
+            'message',
+            contains('redirects.to: not an https site'),
+          ),
+        ),
       );
     });
 
@@ -523,24 +539,20 @@ void main() {
         'under': {'origin': 'https://a.example', 'pathPrefix': '/', signed: 1},
       }),
     };
-    // is_sign_in_vocabulary's decodeSignIn still repeats its input
-    // (https://github.com/intersyntactic/sign_in_vocabulary/issues/6).
-    test(
-      'a sign-in, read through the sign-in vocabulary',
-      skip: 'until sign_in_vocabulary issue 6 is released',
-      () {
-        expect(
-          () => decodeProposedRequest(
-            _with(encodeProposedRequest(proposed), {'signIn': 'a b $secret'}),
-          ),
-          throwsA(
-            isA<FormatException>()
-                .having((e) => e.toString(), 'text', isNot(contains(secret)))
-                .having((e) => e.source, 'source', isNull),
-          ),
-        );
-      },
-    );
+    // Parsed with SignIn.parse, not decodeSignIn, whose refusal repeats its
+    // input (https://github.com/intersyntactic/sign_in_vocabulary/issues/6).
+    test('a sign-in', () {
+      expect(
+        () => decodeProposedRequest(
+          _with(encodeProposedRequest(proposed), {'signIn': 'a b $secret'}),
+        ),
+        throwsA(
+          isA<FormatException>()
+              .having((e) => e.toString(), 'text', isNot(contains(secret)))
+              .having((e) => e.source, 'source', isNull),
+        ),
+      );
+    });
 
     for (final MapEntry(key: what, value: refuse)
         in throughAddressVocabulary.entries) {

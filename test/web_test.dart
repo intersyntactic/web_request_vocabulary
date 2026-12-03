@@ -120,7 +120,7 @@ void main() {
         RedirectNotFollowed(:final why) => fail('not followed: $why'),
       };
       expect(follow.fetch.uri.toString(), address);
-      expect(follow.record.toString(), address);
+      expect(follow.fetch.site, origin);
       expect(follow.sendsSignIn, isTrue);
     });
 
@@ -235,9 +235,7 @@ void main() {
         reason: 'written into a log or an error, the hop shows no token',
       );
       expect(follow.sendsSignIn, isFalse);
-      expect(follow.record.toString(), 'https://tenant.sharepoint.example');
-      expect(follow.record.toString(), isNot(contains('SECRET')));
-      expect(follow.record.toString(), isNot(contains('sites')));
+      expect(follow.fetch.site, sharepoint);
     });
 
     for (final (what, hop, alreadyFollowed, why, to) in [
@@ -410,22 +408,26 @@ void main() {
     }
   });
 
-  group('RedirectedTo.parse', () {
-    test('reads back an http(s) address', () {
-      expect(
-        RedirectedTo.parse('https://a.example/x')?.toString(),
-        'https://a.example/x',
-      );
-    });
-
-    for (final raw in [
-      'https://a.example/x?t=1',
-      'https://a.example/x#f',
-      'https://u@a.example/x',
-      'mailto:a@a.example',
-      '/x',
+  group('a followed hop is recorded as its site only', () {
+    // An encoded ? or # leaves Uri.hasQuery and hasFragment false, so the
+    // token sits in the path; only the site is ever recorded.
+    for (final path in [
+      '/v1.0/drives/d/item%3Ftempauth=SECRET',
+      '/v1.0/drives/d/item%3ftempauth=SECRET',
+      '/v1.0/drives/d/item%23SECRET',
     ]) {
-      test('refuses $raw', () => expect(RedirectedTo.parse(raw), isNull));
+      test(path, () {
+        final follow = switch (RedirectsStayUnder(drive).decide(
+          Uri.parse('https://graph.example.com$path'),
+          method: Method.get,
+          alreadyFollowed: 0,
+        )) {
+          final FollowRedirect follow => follow,
+          RedirectNotFollowed(:final why) => fail('not followed: $why'),
+        };
+        expect(follow.fetch.site, origin);
+        expect('${follow.fetch}', isNot(contains('SECRET')));
+      });
     }
   });
 
@@ -463,13 +465,13 @@ void main() {
     });
 
     test('a response keeps its own unmodifiable redirects', () {
-      final hops = [RedirectedTo.parse('https://a.example/x')!];
+      final hops = [Origin.parse('https://a.example')!];
       final ok = switch (ResponseStatus.parse(200)) {
         final SuccessfulStatus s => s,
         _ => fail('200 is successful'),
       };
       final response = SuccessfulResponse(ok, redirects: hops);
-      hops.add(RedirectedTo.parse('https://a.example/y')!);
+      hops.add(Origin.parse('https://b.example')!);
       expect(response.redirects, hasLength(1));
       expect(() => response.redirects.add(hops.last), throwsUnsupportedError);
     });

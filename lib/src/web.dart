@@ -185,9 +185,8 @@ sealed class _FollowingRule extends RedirectRule {
 }
 
 /// Follows up to [mostFollowed] redirects, each only to an address [under]
-/// covers, with no query, fragment or credentials, since a signed address
-/// carries its token there and the hop is recorded. A hop can never leave
-/// [under]'s origin.
+/// covers, with no query, fragment or credentials, since the hop is sent
+/// with the request's sign-in. A hop can never leave [under]'s origin.
 final class RedirectsStayUnder extends _FollowingRule {
   const RedirectsStayUnder(this.under);
 
@@ -211,8 +210,7 @@ final class RedirectsStayUnder extends _FollowingRule {
       return RedirectNotFollowed(WhyNotFollowed.otherOrigin, to: origin);
     }
     final path = WebPath.parse(hop.path);
-    final to = RedirectedTo.parse(hop.toString());
-    if (path == null || to == null) {
+    if (path == null) {
       return RedirectNotFollowed(WhyNotFollowed.pathNotCheckable, to: origin);
     }
     if (!under.pathPrefix.covers(path)) {
@@ -220,7 +218,6 @@ final class RedirectsStayUnder extends _FollowingRule {
     }
     return FollowRedirect._(
       fetch: HopToFetch._(hop, origin),
-      record: to,
       sendsSignIn: true,
     );
   }
@@ -235,9 +232,8 @@ final class RedirectsStayUnder extends _FollowingRule {
 
 /// Follows exactly one redirect, the first, to [to], another site that
 /// serves a signed download: the address carries its own permission in its
-/// query, so the hop is fetched with no sign-in, and recorded as the bare
-/// site, since its query holds the token and its path can name a person.
-/// The one rule that follows a hop with a query, so [to] is always https:
+/// query, so the hop is fetched with no sign-in. The one rule that follows a
+/// hop with a query, so [to] is always https:
 /// over http the token would cross the network readable.
 final class RedirectsTo extends _FollowingRule {
   const RedirectsTo._(this.to);
@@ -264,7 +260,6 @@ final class RedirectsTo extends _FollowingRule {
     }
     return FollowRedirect._(
       fetch: HopToFetch._(hop, origin),
-      record: RedirectedTo._(origin.value),
       sendsSignIn: false,
     );
   }
@@ -305,32 +300,28 @@ sealed class RedirectDecision {
 }
 
 /// Follow the redirect: request [fetch], with the request's sign-in only
-/// when [sendsSignIn], and record it as [record]. Made only by
+/// when [sendsSignIn], and record it as `fetch.site`. Made only by
 /// [RedirectRule.decide].
 final class FollowRedirect extends RedirectDecision {
-  const FollowRedirect._({
-    required this.fetch,
-    required this.record,
-    required this.sendsSignIn,
-  });
+  const FollowRedirect._({required this.fetch, required this.sendsSignIn});
 
   final HopToFetch fetch;
-  final RedirectedTo record;
   final bool sendsSignIn;
 }
 
-/// The address a driver fetches for a followed redirect, which can carry a
-/// signed address's token in its query. Its [toString] is the bare site, so
-/// writing it into a log or an error writes no token; [uri] is the whole
-/// address, to send and never to write down.
+/// The address a driver fetches for a followed redirect. [uri] is the whole
+/// address, to send and never to write down, since a path or a query can
+/// carry a token however it is encoded. [site] is what is recorded, and
+/// [toString] is the site too, so writing a hop into a log or an error
+/// writes no token.
 final class HopToFetch {
-  const HopToFetch._(this.uri, this._site);
+  const HopToFetch._(this.uri, this.site);
 
   final Uri uri;
-  final Origin _site;
+  final Origin site;
 
   @override
-  String toString() => _site.toString();
+  String toString() => site.toString();
 }
 
 /// Why a driver did not follow a redirect.
@@ -444,40 +435,6 @@ final class BytesBody extends ResponseBody {
   final Uint8List bytes;
 }
 
-/// A redirect the driver followed, as recorded: an http(s) address with no
-/// query, fragment or credentials. Made by [RedirectRule.decide], which
-/// follows no other kind, or read back with [parse].
-final class RedirectedTo {
-  const RedirectedTo._(this.value);
-
-  /// [raw] as a followed redirect, or null unless it is an absolute http(s)
-  /// address with no query, fragment or credentials.
-  static RedirectedTo? parse(String raw) {
-    final uri = Uri.tryParse(raw);
-    if (uri == null ||
-        uri.hasQuery ||
-        uri.hasFragment ||
-        uri.userInfo.isNotEmpty) {
-      return null;
-    }
-    final site = _originOf(uri);
-    if (site == null) return null;
-    return RedirectedTo._(site.value.replace(path: uri.path));
-  }
-
-  final Uri value;
-
-  @override
-  bool operator ==(Object other) =>
-      other is RedirectedTo && other.value == value;
-
-  @override
-  int get hashCode => value.hashCode;
-
-  @override
-  String toString() => value.toString();
-}
-
 /// A response's HTTP status, 100 to 599: a [SuccessfulStatus] for 2xx, a
 /// [RedirectStatus] for 3xx and an [UnsuccessfulStatus] for any other.
 sealed class ResponseStatus {
@@ -523,14 +480,15 @@ final class UnsuccessfulStatus extends ResponseStatus {
 /// driver followed. A refused sign-in, where nothing was sent, is not
 /// this: it is a `NothingRan`.
 sealed class WebResponse {
-  WebResponse(List<RedirectedTo> redirects)
+  WebResponse(List<Origin> redirects)
     : redirects = List.unmodifiable(redirects);
 
   ResponseStatus get status;
 
-  /// Each address a followed redirect led to, in order, the last being
-  /// where [status] came from. Empty when none was followed.
-  final List<RedirectedTo> redirects;
+  /// The site each followed redirect led to, in order, the last being where
+  /// [status] came from: a site only, since a redirect's path or query can
+  /// carry a token however it is encoded. Empty when none was followed.
+  final List<Origin> redirects;
 }
 
 /// A 2xx answer: [created] is the id the destination made, when it made
@@ -540,7 +498,7 @@ final class SuccessfulResponse extends WebResponse {
     this.status, {
     this.created,
     this.body = const NoBody(),
-    List<RedirectedTo> redirects = const [],
+    List<Origin> redirects = const [],
   }) : super(redirects);
 
   @override
@@ -555,7 +513,7 @@ final class RedirectNotFollowedResponse extends WebResponse {
   RedirectNotFollowedResponse(
     this.status,
     this.notFollowed, {
-    List<RedirectedTo> redirects = const [],
+    List<Origin> redirects = const [],
   }) : super(redirects);
 
   @override
@@ -570,7 +528,7 @@ final class UnsuccessfulResponse extends WebResponse {
   UnsuccessfulResponse(
     this.status, {
     this.refusedBecause,
-    List<RedirectedTo> redirects = const [],
+    List<Origin> redirects = const [],
   }) : super(redirects);
 
   @override

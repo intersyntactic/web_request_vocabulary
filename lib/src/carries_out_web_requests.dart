@@ -25,12 +25,12 @@ import 'web.dart';
 /// [FollowRedirect.sendsSignIn]. A sign-in's own limits, the origins and
 /// paths its secret may go to, bound only a hop that carries it; a hop that
 /// doesn't is bounded by the rule alone, so a sign-in never has to list a
-/// site its secret is not sent to. It never writes [FollowRedirect.fetch]
-/// down: every hop it followed is named, in order, by its
-/// [FollowRedirect.record] in [WebResponse.redirects]. A 3xx it does not
-/// follow is the response: a [RedirectNotFollowedResponse] carrying that status
-/// and the driver's [WhyNotFollowed], the rule's own when the rule refused
-/// the hop. Where the hop pointed is recorded only as its site.
+/// site its secret is not sent to. It never writes the hop's whole address
+/// down: every hop it followed is named, in order, by its site
+/// ([HopToFetch.site]) in [WebResponse.redirects]. A 3xx it does not follow
+/// is the response: a [RedirectNotFollowedResponse] carrying that status and
+/// the driver's [WhyNotFollowed], the rule's own when the rule refused the
+/// hop. Where a hop pointed is only ever recorded as its site.
 abstract interface class CarriesOutWebRequests {
   Future<Outcome<WebResponse>> carryOutWebRequest(GrantedRequest request);
 }

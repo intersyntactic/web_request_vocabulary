@@ -49,12 +49,35 @@ class _Sites extends RecursiveAstVisitor<void> {
   }
 
   @override
+  void visitPropertyAccess(PropertyAccess node) {
+    // A prefixed tear-off `core.FormatException.new` parses unresolved as
+    // `.new` on the identifier `core.FormatException`.
+    if (node.target case PrefixedIdentifier(:final identifier)
+        when _refusalTypes.contains(identifier.name) &&
+            node.propertyName.name == 'new') {
+      _record(node);
+    }
+    super.visitPropertyAccess(node);
+  }
+
+  @override
   void visitInstanceCreationExpression(InstanceCreationExpression node) {
     // `new` and `const` name the class as a type, not an identifier.
     if (_refusalTypes.contains(node.constructorName.type.name.lexeme)) {
       _record(node);
     }
     super.visitInstanceCreationExpression(node);
+  }
+}
+
+/// Counts the calls to `_refused`.
+class _RefusedCalls extends RecursiveAstVisitor<void> {
+  var count = 0;
+
+  @override
+  void visitMethodInvocation(MethodInvocation node) {
+    if (node.methodName.name == '_refused') count++;
+    super.visitMethodInvocation(node);
   }
 }
 
@@ -149,8 +172,9 @@ void e() {
 }
 void f() => throw core.FormatException('x');
 void g() => throw const core.FormatException('x');
+final h = core.FormatException.new;
 '''),
-      ['a', 'b', 'c', '', 'f', 'g'],
+      ['a', 'b', 'c', '', 'f', 'g', ''],
     );
   });
 
@@ -219,6 +243,37 @@ int _decodePrivate(Object? json) => 1;
       ['decodeBlock', 'decodeArrow'],
       reason: 'a private helper is not a public decoder',
     );
+  });
+
+  test('the guards on wire.dart read what they guard', () {
+    // Each guard above passes on an empty answer, which an empty file, a
+    // syntax error or decoders moved into a class would also give. So
+    // check they saw the file: its public decoders by name, and the
+    // refusals they check.
+    final unit = parseString(
+      content: File('lib/src/wire.dart').readAsStringSync(),
+    ).unit;
+    expect(
+      {
+        for (final d in unit.declarations.whereType<FunctionDeclaration>())
+          if (d.name.lexeme.startsWith('decode')) d.name.lexeme,
+      },
+      {
+        'decodeMethod',
+        'decodeContentType',
+        'decodeRequestBody',
+        'decodeProposedRequest',
+        'decodeGrantedRequest',
+        'decodeRedirectRule',
+        'decodeBodyToKeep',
+        'decodeResponseBody',
+        'decodeWebResponse',
+        'decodeRedirectNotFollowed',
+      },
+    );
+    final refusals = _RefusedCalls();
+    unit.accept(refusals);
+    expect(refusals.count, greaterThanOrEqualTo(20));
   });
 
   test('every public decoder in wire.dart reads through _readAt', () {

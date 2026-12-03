@@ -21,21 +21,25 @@ Breaking, wire included.
   `GrantedRequest.under` returns null, rather than throwing, when the rule
   doesn't cover the request, or redirects to the request's own origin.
   `RedirectRule.decide` decides each hop, given the request's method and
-  how many were already followed: `FollowRedirect` (what to fetch, what to
-  record, and whether the sign-in goes), or `RedirectNotFollowed` with a
+  how many were already followed: `FollowRedirect` (what to fetch and
+  whether the sign-in goes), or `RedirectNotFollowed` with a
   `WhyNotFollowed`. No rule follows a hop for a method other than GET, or
   past its own count. What to fetch is a `HopToFetch`: its `uri` is the
-  whole address, and its `toString` is the bare site, so writing it into a
-  log or an error writes no token. A hop whose port is too large to be one
-  is `notAWebAddress`, never a throw.
+  whole address, never written down; its `site`, which is also its
+  `toString`, is what is recorded, so writing it into a log or an error
+  writes no token. A hop whose port is too large to be one is
+  `notAWebAddress`, never a throw.
   `RedirectsStayUnder` follows up to `mostFollowed` (3) hops, never to
   another origin, outside the prefix, to a path it can't check, or
   carrying a query, fragment or credentials.
   `RedirectsTo` follows exactly one hop, the first, to its https origin,
-  query included, as a signed download carries its permission there: with
-  no sign-in, and recorded as the bare site.
-- `RedirectedTo.of`, which stripped a hop's query, is gone: a hop with one
-  is not followed. `RedirectedTo.parse` reads a recorded hop back.
+  query included, as a signed download carries its permission there, with
+  no sign-in.
+- `RedirectedTo` is gone. A followed redirect is recorded as its site
+  alone, an `Origin`, in `WebResponse.redirects`: a path or a query can
+  carry a token however it is encoded (`%3F` keeps `Uri.hasQuery` false),
+  so neither is ever recorded. `encodeRedirectedTo` and
+  `decodeRedirectedTo` are gone with it.
 - `WebResponse` is sealed: `SuccessfulResponse` (a 2xx `SuccessfulStatus`,
   `created`, `body`), `RedirectNotFollowedResponse` (a 3xx
   `RedirectStatus` and the driver's `RedirectNotFollowed`, which records

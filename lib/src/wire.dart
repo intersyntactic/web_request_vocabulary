@@ -10,8 +10,10 @@ import 'web.dart';
 /// it is never given the refused value: a value can be a signed address
 /// carrying a token, a key can be any text a sender chose, and an
 /// exception's message ends up in logs with readers the logbook doesn't
-/// have. [field] is built only from this file's own key names and list
-/// positions.
+/// have. [field] is the label a public decoder's caller passed, a name its
+/// own code writes such as `entry.request`, extended only with this file's
+/// key names and list positions. A caller must never pass data as that
+/// label: it is repeated in the message.
 Never _refused(String field, String what) => throw _Refusal('$field: $what');
 
 /// A refusal made by [_refused], so [_readAt] can tell it from a
@@ -288,23 +290,6 @@ ResponseBody _responseBody(Object? json, String field) {
   };
 }
 
-// RedirectedTo
-
-Object? encodeRedirectedTo(RedirectedTo to) => to.value.toString();
-
-RedirectedTo decodeRedirectedTo(
-  Object? json, [
-  String field = 'redirectedTo',
-]) => _readAt(
-  field,
-  () =>
-      RedirectedTo.parse(_string(json, field)) ??
-      _refused(
-        field,
-        'not an http(s) address without query, fragment or credentials',
-      ),
-);
-
 // WebResponse
 
 Object? encodeWebResponse(WebResponse response) => {
@@ -325,7 +310,7 @@ Object? encodeWebResponse(WebResponse response) => {
   },
   'status': response.status.code,
   if (response.redirects.isNotEmpty)
-    'redirects': [for (final to in response.redirects) encodeRedirectedTo(to)],
+    'redirects': [for (final site in response.redirects) encodeOrigin(site)],
 };
 
 const _successfulKeys = {'outcome', 'status', 'created', 'body', 'redirects'};
@@ -427,12 +412,15 @@ RedirectNotFollowed decodeRedirectNotFollowed(
   );
 });
 
-List<RedirectedTo> _redirects(Map<String, Object?> map, String field) =>
+List<Origin> _redirects(Map<String, Object?> map, String field) =>
     switch (map['redirects']) {
       null => const [],
       final List<Object?> list => [
-        for (final (i, to) in list.indexed)
-          decodeRedirectedTo(to, '$field.redirects[$i]'),
+        for (final (i, site) in list.indexed)
+          _readAt(
+            '$field.redirects[$i]',
+            () => decodeOrigin(site, '$field.redirects[$i]'),
+          ),
       ],
       _ => _refused('$field.redirects', 'not a list'),
     };

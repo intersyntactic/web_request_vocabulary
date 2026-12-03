@@ -339,7 +339,7 @@ void main() {
   });
 
   group('WebResponse', () {
-    final hop = RedirectedTo.parse('https://api.example.com/v1/x')!;
+    final hop = Origin.parse('https://login.example.com')!;
 
     test('round-trips a successful response', () {
       final decoded = decodeWebResponse(
@@ -507,7 +507,7 @@ void main() {
       );
     });
 
-    test('refuses a recorded redirect that carries a query', () {
+    test('refuses a recorded redirect that is more than a site', () {
       expect(
         () => decodeWebResponse({
           'outcome': 'successful',
@@ -543,8 +543,12 @@ void main() {
         }),
       ),
       'a recorded redirect': (
-        'redirectedTo',
-        () => decodeRedirectedTo('$site/x'),
+        'webResponse.redirects[0]',
+        () => decodeWebResponse({
+          'outcome': 'successful',
+          'status': 200,
+          'redirects': [site],
+        }),
       ),
       'a hop site': (
         'notFollowed.to',
@@ -583,7 +587,11 @@ void main() {
       'a redirect rule': () => decodeRedirectRule({'rule': secret}),
       'a body kind': () => decodeResponseBody({'kind': secret}),
       'base64': () => decodeResponseBody({'kind': 'bytes', 'base64': secret}),
-      'a recorded redirect': () => decodeRedirectedTo(signed),
+      'a recorded redirect': () => decodeWebResponse({
+        'outcome': 'successful',
+        'status': 200,
+        'redirects': [signed],
+      }),
       'an outcome': () => decodeWebResponse({'outcome': secret, 'status': 1}),
       'a reason': () => decodeRedirectNotFollowed({'why': secret}),
       'a hop site': () =>
@@ -591,11 +599,10 @@ void main() {
       'a grant that does not cover': () => decodeGrantedRequest(
         _with(granted, {
           'redirects': encodeRedirectRule(
+            // In the path prefix, which keeps its case; a host would be
+            // lowercased and could never match the secret.
             RedirectsStayUnder(
-              AddressPrefix.of(
-                Origin.parse('https://$secret.example')!,
-                PathPrefix.parse('/')!,
-              ),
+              AddressPrefix.of(origin, PathPrefix.parse('/$secret/')!),
             ),
           ),
         }),

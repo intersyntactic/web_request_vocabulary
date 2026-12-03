@@ -12,15 +12,14 @@ A web request, from proposal to response.
   an `AddressPrefix`, or `RedirectsTo` the one other site a signed download
   is served from. It is made only by `GrantedRequest.under`, which is null
   when the rule doesn't cover the request. `RedirectRule.decide` is the one
-  rule every driver applies to a hop: `FollowRedirect` (what to fetch, what
-  to record, whether the sign-in goes), or `RedirectNotFollowed` with a
+  rule every driver applies to a hop: `FollowRedirect` (a `HopToFetch`, and
+  whether the sign-in goes), or `RedirectNotFollowed` with a
   `WhyNotFollowed`.
 - `WebResponse` is the site's answer: a `SuccessfulResponse` (2xx, what the
   destination created, the body as `BodyToKeep` asked), a
   `RedirectNotFollowedResponse` (a 3xx, and the driver's reason), or an
   `UnsuccessfulResponse` (1xx, 4xx or 5xx, and why in the site's words),
-  with every redirect followed, as a `RedirectedTo` with no query, fragment
-  or credentials.
+  with the site of every redirect followed, and never its path or query.
 - `CarriesOutWebRequests` is the driver interface that carries out a
   `GrantedRequest` and returns an `Outcome<WebResponse>`.
 

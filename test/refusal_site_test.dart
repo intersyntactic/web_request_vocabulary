@@ -5,12 +5,18 @@ import 'package:analyzer/dart/ast/ast.dart';
 import 'package:analyzer/dart/ast/visitor.dart';
 import 'package:test/test.dart';
 
-/// Every place [source] builds or tears off a `FormatException`, as the
-/// name of the function declaration it sits in ('' at top level).
+/// The exceptions a refusal can be built as: `FormatException`, and
+/// wire.dart's own `_Refusal`, which extends it.
+const _refusalTypes = {'FormatException', '_Refusal'};
+
+/// Every place [source] builds or tears off a `FormatException` or a
+/// `_Refusal`, as the name of the function declaration it sits in ('' at
+/// top level).
 ///
 /// Read from the parse tree, so a comment or a string can't count, and a
-/// call, `new`, `const` and a `FormatException.new` tear-off all do. A
-/// `catch` clause's `on FormatException` builds nothing and isn't counted.
+/// call, `new`, `const` and a `.new` tear-off all do. A `catch` clause's
+/// `on FormatException`, an `extends FormatException` and the `_Refusal`
+/// constructor's own declaration build nothing and aren't counted.
 List<String> formatExceptionSites(String source) {
   final sites = _Sites();
   parseString(content: source, throwIfDiagnostics: false).unit.accept(sites);
@@ -25,22 +31,53 @@ class _Sites extends RecursiveAstVisitor<void> {
   );
 
   @override
-  void visitSimpleIdentifier(SimpleIdentifier node) {
-    // A call `FormatException(...)` and the left of a tear-off
-    // `FormatException.new` parse, unresolved, as this identifier.
-    if (node.name == 'FormatException') _record(node);
-    super.visitSimpleIdentifier(node);
+  void visitMethodInvocation(MethodInvocation node) {
+    // A call `FormatException(...)`, prefixed or not, parses unresolved as
+    // an invocation of that name.
+    if (_refusalTypes.contains(node.methodName.name)) _record(node);
+    super.visitMethodInvocation(node);
+  }
+
+  @override
+  void visitPrefixedIdentifier(PrefixedIdentifier node) {
+    // A tear-off `FormatException.new` parses unresolved as this.
+    if (_refusalTypes.contains(node.prefix.name) &&
+        node.identifier.name == 'new') {
+      _record(node);
+    }
+    super.visitPrefixedIdentifier(node);
   }
 
   @override
   void visitInstanceCreationExpression(InstanceCreationExpression node) {
     // `new` and `const` name the class as a type, not an identifier.
-    if (node.constructorName.type.name.lexeme == 'FormatException') {
+    if (_refusalTypes.contains(node.constructorName.type.name.lexeme)) {
       _record(node);
     }
     super.visitInstanceCreationExpression(node);
   }
 }
+
+/// Whether [body] is `=> _readAt(…)` and nothing else.
+bool _isReadAtCall(FunctionBody body) => switch (body) {
+  ExpressionFunctionBody(
+    expression: MethodInvocation(methodName: SimpleIdentifier(name: '_readAt')),
+  ) =>
+    true,
+  _ => false,
+};
+
+/// Each public `decode…` function in [source] whose whole body is not one
+/// `_readAt(…)` call, by name.
+List<String> decodersOutsideTheBoundary(String source) => [
+  for (final declaration in parseString(
+    content: source,
+    throwIfDiagnostics: false,
+  ).unit.declarations.whereType<FunctionDeclaration>())
+    if (declaration.name.lexeme.startsWith('decode') &&
+        !_isReadAtCall(declaration.functionExpression.body))
+      declaration.name.lexeme,
+];
 
 /// Every way [source] could put a value into a refusal's message: an
 /// interpolation of anything but the field path (`field`) or a list
@@ -167,6 +204,30 @@ void bad(String field, String raw, String what) {
       reason:
           'every refusal goes through _refused, which is never handed the '
           'refused value',
+    );
+  });
+
+  test('a decoder outside the boundary is found', () {
+    expect(
+      decodersOutsideTheBoundary('''
+T _readAt<T>(String field, T Function() read) => read();
+int decodeInside(Object? json, [String field = 'x']) => _readAt(field, () => 1);
+int decodeBlock(Object? json) { return 1; }
+int decodeArrow(Object? json) => 1;
+int _decodePrivate(Object? json) => 1;
+'''),
+      ['decodeBlock', 'decodeArrow'],
+      reason: 'a private helper is not a public decoder',
+    );
+  });
+
+  test('every public decoder in wire.dart reads through _readAt', () {
+    expect(
+      decodersOutsideTheBoundary(File('lib/src/wire.dart').readAsStringSync()),
+      isEmpty,
+      reason:
+          'a FormatException from below this package can repeat its input, '
+          'and _readAt is what keeps it from leaving',
     );
   });
 }

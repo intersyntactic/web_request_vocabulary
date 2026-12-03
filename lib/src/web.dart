@@ -288,8 +288,8 @@ Origin? _originOf(Uri hop) {
 }
 
 /// [uri]'s port, or null when it is too large to be one. [Uri.tryParse]
-/// accepts such a port and [Uri.port] then throws, repeating the whole
-/// address in its message.
+/// accepts such a port and [Uri.port] then throws, so a hop the rule should
+/// answer for would throw instead.
 int? _portOf(Uri uri) {
   try {
     return uri.port;

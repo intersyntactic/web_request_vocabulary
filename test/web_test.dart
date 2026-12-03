@@ -339,7 +339,7 @@ void main() {
           'be one', () {
         expect(
           rule.decide(
-            Uri.parse('https://a.example:99999999999999999999999999/x?t=1'),
+            Uri.parse('https://a.example:${'9' * 20}/x?t=1'),
             method: Method.get,
             alreadyFollowed: 0,
           ),

@@ -519,6 +519,53 @@ void main() {
     });
   });
 
+  group('a port too large to be one is refused by its field', () {
+    // Uri.tryParse accepts such a port; Uri.port then throws a
+    // FormatException of its own, whose source is the port's digits.
+    final digits = '9' * 20;
+    final site = 'https://h.example:$digits';
+    final readers = <String, (String, void Function())>{
+      'a request origin': (
+        'request.origin',
+        () => decodeProposedRequest(
+          _with(encodeProposedRequest(proposed), {'origin': site}),
+        ),
+      ),
+      'a redirect rule\'s site': (
+        'redirects.to',
+        () => decodeRedirectRule({'rule': 'to', 'to': site}),
+      ),
+      'a redirect rule\'s prefix': (
+        'redirects.under',
+        () => decodeRedirectRule({
+          'rule': 'stayUnder',
+          'under': {'origin': site, 'pathPrefix': '/'},
+        }),
+      ),
+      'a recorded redirect': (
+        'redirectedTo',
+        () => decodeRedirectedTo('$site/x'),
+      ),
+      'a hop site': (
+        'notFollowed.to',
+        () => decodeRedirectNotFollowed({'why': 'otherOrigin', 'to': site}),
+      ),
+    };
+    for (final MapEntry(key: what, value: (field, read)) in readers.entries) {
+      test(what, () {
+        expect(
+          read,
+          throwsA(
+            isA<FormatException>()
+                .having((e) => e.message, 'message', startsWith('$field: '))
+                .having((e) => e.source, 'source', isNull)
+                .having((e) => e.toString(), 'text', isNot(contains(digits))),
+          ),
+        );
+      });
+    }
+  });
+
   group('a refusal never repeats what it refused', () {
     const secret = 'SECRET';
     const signed = 'https://a.example/download?sig=$secret';
@@ -541,13 +588,6 @@ void main() {
       'a reason': () => decodeRedirectNotFollowed({'why': secret}),
       'a hop site': () =>
           decodeRedirectNotFollowed({'why': 'otherOrigin', 'to': signed}),
-      'a recorded redirect whose port is too large': () => decodeRedirectedTo(
-        'https://a.example:99999999999999999999999999/$secret',
-      ),
-      'a hop site whose port is too large': () => decodeRedirectNotFollowed({
-        'why': 'otherOrigin',
-        'to': 'https://$secret.example:99999999999999999999999999',
-      }),
       'a grant that does not cover': () => decodeGrantedRequest(
         _with(granted, {
           'redirects': encodeRedirectRule(

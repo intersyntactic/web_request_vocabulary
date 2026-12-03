@@ -46,9 +46,12 @@ Breaking, wire included.
 - Every decoder refuses a key it doesn't expect, so a 0.1 `headers` or
   `grantedPathPrefix`, or a misspelt field, is refused, never dropped.
 - No decode refusal repeats the value or key it refused: an exception's
-  message reaches logs with readers the logbook doesn't have. Requires
-  `is_web_address_vocabulary` 0.1.3, whose refusals stopped repeating
-  theirs.
+  message reaches logs with readers the logbook doesn't have. Every
+  refusal names only the field, and every public decoder reads through
+  one boundary that turns any other `FormatException` let out from below
+  (the SDK's `Uri`, another vocabulary's parser) into a refusal of the
+  field it was reading, so none leaves carrying its input, such as a
+  port's digits. Requires `is_web_address_vocabulary` 0.1.3.
 
 ## 0.1.1
 

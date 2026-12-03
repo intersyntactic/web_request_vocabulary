@@ -30,7 +30,10 @@ import 'web.dart';
 /// ([HopToFetch.site]) in [WebResponse.redirects]. A 3xx it does not follow
 /// is the response: a [RedirectNotFollowedResponse] carrying that status and
 /// the driver's [WhyNotFollowed], the rule's own when the rule refused the
-/// hop. Where a hop pointed is only ever recorded as its site.
+/// hop. Where a hop pointed is only ever recorded as its site. When a hop it
+/// did follow fails (dropped, timed out), the outcome is [StoppedPartway]
+/// with no `done`: no [WebResponse] case is a 3xx that was followed, and
+/// since only a GET follows, nothing done at the origin is left unknown.
 abstract interface class CarriesOutWebRequests {
   Future<Outcome<WebResponse>> carryOutWebRequest(GrantedRequest request);
 }

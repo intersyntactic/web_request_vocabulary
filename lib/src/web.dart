@@ -240,9 +240,9 @@ final class RedirectsStayUnder extends _FollowingRule {
 
 /// Follows exactly one redirect, the first, to [to], another site that
 /// serves a signed download: the address carries its own permission in its
-/// query, so the hop is fetched with no sign-in. The one rule that follows a
-/// hop with a query, so [to] is always https:
-/// over http the token would cross the network readable.
+/// query, so the hop is fetched with no sign-in. It follows a hop with a
+/// query, so [to] is always https: over http the token would cross the
+/// network readable.
 final class RedirectsTo extends _FollowingRule {
   const RedirectsTo._(this.to);
 
@@ -277,6 +277,80 @@ final class RedirectsTo extends _FollowingRule {
 
   @override
   int get hashCode => to.hashCode;
+}
+
+/// Follows up to [mostFollowed] redirects to any http(s) site outside the
+/// local network, query included, never with a sign-in: for a grant to any
+/// address, such as a one-person box's. [GrantedRequest.under] refuses it
+/// for a request that has a sign-in, so no hop it follows can carry one.
+///
+/// A remote site chooses where each hop goes, and could point it at a
+/// router's admin page or a device's own service, while the record keeps
+/// only the hop's site. A public name can resolve to a local address, so
+/// only the driver can tell: before any byte reaches a hop's address, it
+/// checks each address the name resolved to with [isLocalNetworkAddress],
+/// connects only to one that passed, and otherwise answers
+/// [WhyNotFollowed.localNetworkAddress].
+final class RedirectsToAnyPublicSite extends _FollowingRule {
+  const RedirectsToAnyPublicSite();
+
+  /// The most redirects a request follows under this rule.
+  static const mostFollowed = 5;
+
+  @override
+  int get _mostFollowed => mostFollowed;
+
+  @override
+  RedirectDecision _decideHop(Uri hop, Origin origin) {
+    if (hop.hasFragment || hop.userInfo.isNotEmpty) {
+      return RedirectNotFollowed(
+        WhyNotFollowed.carriesQueryFragmentOrCredentials,
+        to: origin,
+      );
+    }
+    return FollowRedirect._(
+      fetch: HopToFetch._(hop, origin),
+      sendsSignIn: false,
+    );
+  }
+
+  @override
+  bool operator ==(Object other) => other is RedirectsToAnyPublicSite;
+
+  @override
+  int get hashCode => (RedirectsToAnyPublicSite).hashCode;
+}
+
+/// Whether [rawAddress], an IPv4 address's 4 bytes or an IPv6 address's
+/// 16, is one [RedirectsToAnyPublicSite] never connects to: this host
+/// (0.0.0.0/8, ::), loopback (127.0.0.0/8, ::1), private (10.0.0.0/8,
+/// 172.16.0.0/12, 192.168.0.0/16), shared (100.64.0.0/10, which a tailnet
+/// uses), link-local (169.254.0.0/16, which holds cloud metadata at
+/// 169.254.169.254, and fe80::/10), unique-local (fc00::/7), or any of
+/// those written inside IPv6 as ::ffff:a.b.c.d. Any other length is
+/// treated as local, so an address it can't read is never connected to.
+bool isLocalNetworkAddress(List<int> rawAddress) {
+  if (rawAddress.length == 16) {
+    final mappedFromIPv4 =
+        rawAddress.take(10).every((b) => b == 0) &&
+        rawAddress[10] == 0xff &&
+        rawAddress[11] == 0xff;
+    if (mappedFromIPv4) return isLocalNetworkAddress(rawAddress.sublist(12));
+    final unspecifiedOrLoopback =
+        rawAddress.take(15).every((b) => b == 0) && rawAddress[15] <= 1;
+    return unspecifiedOrLoopback ||
+        (rawAddress[0] == 0xfe && rawAddress[1] & 0xc0 == 0x80) ||
+        rawAddress[0] & 0xfe == 0xfc;
+  }
+  if (rawAddress.length != 4) return true;
+  final [a, b, _, _] = rawAddress;
+  return a == 0 ||
+      a == 10 ||
+      a == 127 ||
+      (a == 100 && b & 0xc0 == 64) ||
+      (a == 169 && b == 254) ||
+      (a == 172 && b & 0xf0 == 16) ||
+      (a == 192 && b == 168);
 }
 
 /// [hop]'s http(s) site, or null when it is not an absolute http(s)
@@ -370,6 +444,11 @@ enum WhyNotFollowed {
 
   /// The rule had already followed as many redirects as it follows.
   tooManyRedirects,
+
+  /// Under [RedirectsToAnyPublicSite], every address the hop's name
+  /// resolved to is one [isLocalNetworkAddress] refuses. Only the driver
+  /// says this, before any byte reaches the address.
+  localNetworkAddress,
 }
 
 /// A redirect a driver did not follow: [why], said by the driver, never by
@@ -396,9 +475,10 @@ final class GrantedRequest {
   const GrantedRequest._(this.proposed, this.redirects);
 
   /// [proposed], granted to follow [redirects], or null when [redirects]
-  /// stays under a prefix that doesn't cover [proposed] itself, or
-  /// redirects to [proposed]'s own origin, where a hop without its sign-in
-  /// would escape what a prefix confines.
+  /// stays under a prefix that doesn't cover [proposed] itself; redirects
+  /// to [proposed]'s own origin, where a hop without its sign-in would
+  /// escape what a prefix confines; or redirects to any public site while
+  /// [proposed] has a sign-in, which such a rule is never paired with.
   static GrantedRequest? under(
     ProposedRequest proposed,
     RedirectRule redirects,
@@ -407,9 +487,11 @@ final class GrantedRequest {
         when !under.covers(proposed.origin, proposed.path) =>
       null,
     RedirectsTo(:final to) when to == proposed.origin => null,
+    RedirectsToAnyPublicSite() when proposed.signIn != null => null,
     FollowsNoRedirect() ||
     RedirectsStayUnder() ||
-    RedirectsTo() => GrantedRequest._(proposed, redirects),
+    RedirectsTo() ||
+    RedirectsToAnyPublicSite() => GrantedRequest._(proposed, redirects),
   };
 
   final ProposedRequest proposed;

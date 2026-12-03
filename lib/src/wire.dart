@@ -220,6 +220,7 @@ Object? encodeRedirectRule(RedirectRule rule) => switch (rule) {
     'under': encodeAddressPrefix(under),
   },
   RedirectsTo(:final to) => {'rule': 'to', 'to': encodeOrigin(to)},
+  RedirectsToAnyPublicSite() => {'rule': 'toAnyPublicSite'},
 };
 
 RedirectRule decodeRedirectRule(Object? json, [String field = 'redirects']) =>
@@ -241,10 +242,15 @@ RedirectRule _redirectRule(Object? json, String field) {
             _readAt('$field.to', () => decodeOrigin(map['to'], '$field.to')),
           ) ??
           _refused('$field.to', 'not an https site'),
+    'toAnyPublicSite' when map.length == 1 => const RedirectsToAnyPublicSite(),
     'none' ||
     'stayUnder' ||
-    'to' => _refused(field, 'carries a field its rule does not'),
-    _ => _refused('$field.rule', 'not "none", "stayUnder" or "to"'),
+    'to' ||
+    'toAnyPublicSite' => _refused(field, 'carries a field its rule does not'),
+    _ => _refused(
+      '$field.rule',
+      'not "none", "stayUnder", "to" or "toAnyPublicSite"',
+    ),
   };
 }
 

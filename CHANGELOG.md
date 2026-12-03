@@ -55,7 +55,7 @@ Breaking, wire included.
   one boundary that turns any other `FormatException` let out from below
   (the SDK's `Uri`, another vocabulary's parser) into a refusal of the
   field it was reading, so none leaves carrying its input, such as a
-  port's digits. Requires `is_web_address_vocabulary` 0.1.3.
+  port's digits. Requires `is_web_address_vocabulary` 0.1.4.
 
 ## 0.1.1
 

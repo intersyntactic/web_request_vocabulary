@@ -166,6 +166,13 @@ void main() {
       );
     });
 
+    test('Method.changing is the ChangingMethod back, and null for GET', () {
+      expect(Method.get.changing, isNull);
+      for (final changing in ChangingMethod.values) {
+        expect(changing.method.changing, changing);
+      }
+    });
+
     for (final method in ChangingMethod.values) {
       test('round-trips a ${method.name} with its body', () {
         final decoded = decodeProposedRequest(

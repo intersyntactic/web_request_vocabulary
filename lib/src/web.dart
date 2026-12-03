@@ -4,7 +4,22 @@ import 'package:is_sign_in_vocabulary/is_sign_in_vocabulary.dart';
 import 'package:is_web_address_vocabulary/is_web_address_vocabulary.dart';
 
 /// What a [ProposedRequest] asks of its origin.
-enum Method { get, post, put, patch, delete }
+enum Method {
+  get,
+  post,
+  put,
+  patch,
+  delete;
+
+  /// This method as one that may carry a body, or null for [get].
+  ChangingMethod? get changing => switch (this) {
+    get => null,
+    post => ChangingMethod.post,
+    put => ChangingMethod.put,
+    patch => ChangingMethod.patch,
+    delete => ChangingMethod.delete,
+  };
+}
 
 /// The methods that change something at the origin, and so may carry a
 /// [RequestBody]. A GET carries none: dart:io refuses one, with an error
@@ -466,7 +481,10 @@ final class SuccessfulStatus extends ResponseStatus {
   const SuccessfulStatus._(super.code) : super._();
 }
 
-/// A 3xx status.
+/// A 3xx status. A 304 Not Modified is one too: it answers only a
+/// conditional request, which a caller can't send (it writes no headers), so
+/// a driver that sees one reports it as a [RedirectNotFollowedResponse] with
+/// [WhyNotFollowed.noLocation].
 final class RedirectStatus extends ResponseStatus {
   const RedirectStatus._(super.code) : super._();
 }

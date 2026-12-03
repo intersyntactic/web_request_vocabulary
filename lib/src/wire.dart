@@ -191,9 +191,7 @@ ProposedRequest _proposedFrom(Map<String, Object?> map, String field) {
   final keep = map.containsKey('keep')
       ? decodeBodyToKeep(map['keep'], '$field.keep')
       : BodyToKeep.none;
-  final changing = ChangingMethod.values
-      .where((c) => c.method == method)
-      .firstOrNull;
+  final changing = method.changing;
   return switch ((changing, body)) {
     (final ChangingMethod changing, _) => ProposedRequest.change(
       origin,

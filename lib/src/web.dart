@@ -409,8 +409,16 @@ final class FollowRedirect extends RedirectDecision {
 /// carry a token however it is encoded. [site] is what is recorded, and
 /// [toString] is the site too, so writing a hop into a log or an error
 /// writes no token.
+///
+/// [uri]'s host is [site]'s, so the driver connects to the host the rule
+/// judged, never to another spelling of it that a resolver might read
+/// differently (`https://2130706433` is fetched as `https://127.0.0.1`).
 final class HopToFetch {
-  const HopToFetch._(this.uri, this.site);
+  const HopToFetch._exactly(this.uri, this.site);
+
+  /// [hop], with its host replaced by [site]'s, the site it was judged as.
+  factory HopToFetch._(Uri hop, Origin site) =>
+      HopToFetch._exactly(hop.replace(host: site.value.host), site);
 
   final Uri uri;
   final Origin site;

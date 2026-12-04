@@ -308,6 +308,13 @@ void main() {
         WhyNotFollowed.notAWebAddress,
         null,
       ),
+      (
+        'its host with a trailing dot, a second spelling of the same machine',
+        'https://tenant.sharepoint.example./x?tempauth=t',
+        0,
+        WhyNotFollowed.notAWebAddress,
+        null,
+      ),
     ]) {
       test('does not follow $what, saying why', () {
         expect(
@@ -321,6 +328,19 @@ void main() {
         );
       });
     }
+
+    test('follows a hop that spells its site another way', () {
+      final loopback = RedirectsTo.of(Origin.parse('https://127.0.0.1')!)!;
+      expect(
+        decide(
+          loopback,
+          Uri.parse('https://2130706433/x?tempauth=t'),
+          method: Method.get,
+          alreadyFollowed: 0,
+        ),
+        isA<FollowRedirect>(),
+      );
+    });
 
     test('is not granted to the request\'s own origin', () {
       expect(

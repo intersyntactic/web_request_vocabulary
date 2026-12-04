@@ -1,5 +1,19 @@
 # Changelog
 
+## 0.4.0
+
+Breaking: requires `is_web_address_vocabulary` ^0.2.0, whose `Origin`
+keeps its host in the URL Standard's form and parses fewer addresses.
+
+- Origins compare as sites. A `RedirectsTo` grant to `https://127.0.0.1`
+  follows a hop to `https://2130706433`, and `[0:0::1]` equals `[::1]`.
+- A hop whose site `Origin.parse` now refuses is not followed, answering
+  `WhyNotFollowed.notAWebAddress`: a trailing-dot domain (a second
+  spelling of the same machine), a non-ASCII domain (send its `xn--`
+  form), a non-decimal port, an IPv6 zone.
+- On the wire, an origin a 0.3 writer accepted and this version refuses
+  (the same cases) makes the message unreadable here.
+
 ## 0.3.0
 
 Breaking: a new `RedirectRule` case and a new `WhyNotFollowed` value, so an

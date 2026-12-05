@@ -1,5 +1,19 @@
 # Changelog
 
+## 0.4.2
+
+- `isLocalNetworkAddress` treats an IPv6 address as public only inside
+  global unicast (2000::/3), so a range nobody listed is refused rather
+  than allowed. Newly refused: IPv4-compatible `::a.b.c.d`, multicast
+  `ff00::/8`, IETF protocol assignments `2001::/23` (Teredo among them),
+  documentation `2001:db8::/32` and `3fff::/20`, and every other address
+  outside 2000::/3. A 6to4 address (`2002::/16`) is judged by the IPv4
+  address it carries, as `::ffff:` and well-known NAT64 already were.
+- Newly refused IPv4: `192.0.0.0/24`, the documentation ranges
+  (`192.0.2.0/24`, `198.51.100.0/24`, `203.0.113.0/24`), the 6to4 relay
+  `192.88.99.0/24`, benchmarking `198.18.0.0/15`, multicast `224.0.0.0/4`
+  and reserved `240.0.0.0/4`, broadcast included.
+
 ## 0.4.1
 
 - A followed hop's `HopToFetch.uri` carries the host of `HopToFetch.site`,

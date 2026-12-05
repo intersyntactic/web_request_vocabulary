@@ -1,5 +1,24 @@
 # Changelog
 
+## 0.5.0
+
+Breaking, in the API and on the wire.
+
+- `RedirectsTo` follows its one hop to any of a non-empty set of https
+  sites, such as a team site and a OneDrive: `RedirectsTo.of(sites)` takes
+  an `Iterable<Origin>`, is null when it is empty or holds a site that
+  isn't https, and holds two spellings of one site as one member. Its
+  `to` is now `sites`. It is still not granted to a request whose own
+  origin is among them.
+- On the wire, a `to` rule's `to` is a list of sites, written sorted. A
+  reader refuses an empty list, a site that isn't https, and one site
+  named twice, in any spelling. A 0.4 reader refuses the list, and a 0.5
+  reader a single site.
+- `isLocalNetworkAddress` is now `isNotPublicAddress`, and
+  `WhyNotFollowed.localNetworkAddress` is `notPublicAddress` (on the wire
+  too): since 0.4.2 they cover documentation, multicast, reserved and
+  unassigned ranges, which aren't local networks.
+
 ## 0.4.2
 
 - `isLocalNetworkAddress` treats an IPv6 address as public only inside

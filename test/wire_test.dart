@@ -204,7 +204,11 @@ void main() {
     for (final rule in [
       const FollowsNoRedirect(),
       RedirectsStayUnder(under),
-      RedirectsTo.of(Origin.parse('https://tenant.sharepoint.example')!)!,
+      RedirectsTo.of([Origin.parse('https://tenant.sharepoint.example')!])!,
+      RedirectsTo.of([
+        Origin.parse('https://tenant.sharepoint.example')!,
+        Origin.parse('https://tenant-my.sharepoint.example')!,
+      ])!,
     ]) {
       test('round-trips with ${rule.runtimeType}', () {
         final granted = GrantedRequest.under(proposed, rule)!;
@@ -264,7 +268,7 @@ void main() {
       expect(
         () => decodeGrantedRequest(
           _with(encodeGrantedRequest(granted), {
-            'redirects': encodeRedirectRule(RedirectsTo.of(origin)!),
+            'redirects': encodeRedirectRule(RedirectsTo.of([origin])!),
           }),
         ),
         throwsA(
@@ -311,20 +315,20 @@ void main() {
       );
     });
 
-    test('round-trips the localNetworkAddress reason', () {
+    test('round-trips the notPublicAddress reason', () {
       expect(
         decodeRedirectNotFollowed(
           _overTheWire(
             encodeRedirectNotFollowed(
               RedirectNotFollowed(
-                WhyNotFollowed.localNetworkAddress,
+                WhyNotFollowed.notPublicAddress,
                 to: Origin.parse('https://www.example.org'),
               ),
             ),
           ),
         ),
         RedirectNotFollowed(
-          WhyNotFollowed.localNetworkAddress,
+          WhyNotFollowed.notPublicAddress,
           to: Origin.parse('https://www.example.org'),
         ),
       );
@@ -360,26 +364,57 @@ void main() {
       expect(
         () => decodeRedirectRule({
           'rule': 'to',
-          'to': 'https://a.example/x?tempauth=t',
+          'to': ['https://a.example/x?tempauth=t'],
         }),
-        _formatNaming('redirects.to'),
+        _formatNaming('redirects.to[0]'),
       );
     });
 
-    test('refuses "to" an http site', () {
-      expect(
-        () => decodeRedirectRule({
-          'rule': 'to',
-          'to': 'http://tenant.sharepoint.example',
-        }),
-        throwsA(
-          isA<FormatException>().having(
-            (e) => e.message,
-            'message',
-            contains('redirects.to: not an https site'),
+    for (final (what, to, says) in [
+      (
+        'an http site',
+        ['https://a.example', 'http://tenant.sharepoint.example'],
+        'redirects.to: empty, or a site that is not https',
+      ),
+      (
+        'no site',
+        <String>[],
+        'redirects.to: empty, or a site that is not https',
+      ),
+      (
+        'one site spelled two ways',
+        ['https://127.0.0.1', 'https://2130706433'],
+        'redirects.to: names a site twice',
+      ),
+      (
+        'a single site not in a list',
+        'https://a.example',
+        'redirects.to: not a list',
+      ),
+    ]) {
+      test('refuses "to" $what', () {
+        expect(
+          () => decodeRedirectRule({'rule': 'to', 'to': to}),
+          throwsA(
+            isA<FormatException>().having(
+              (e) => e.message,
+              'message',
+              contains(says),
+            ),
           ),
-        ),
-      );
+        );
+      });
+    }
+
+    test('writes "to" sorted, so one set has one encoding', () {
+      final a = Origin.parse('https://a.example')!;
+      final b = Origin.parse('https://b.example')!;
+      final written = encodeRedirectRule(RedirectsTo.of([b, a])!);
+      expect(written, encodeRedirectRule(RedirectsTo.of([a, b])!));
+      expect(written, {
+        'rule': 'to',
+        'to': ['https://a.example', 'https://b.example'],
+      });
     });
 
     test('refuses "stayUnder" with no prefix', () {
@@ -630,8 +665,11 @@ void main() {
         ),
       ),
       'a redirect rule\'s site': (
-        'redirects.to',
-        () => decodeRedirectRule({'rule': 'to', 'to': site}),
+        'redirects.to[0]',
+        () => decodeRedirectRule({
+          'rule': 'to',
+          'to': [site],
+        }),
       ),
       'a redirect rule\'s prefix': (
         'redirects.under',

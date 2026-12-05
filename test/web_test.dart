@@ -239,7 +239,7 @@ void main() {
   group('RedirectsTo', () {
     // The measured shape of Graph's /content redirect (issue 10).
     final sharepoint = Origin.parse('https://tenant.sharepoint.example')!;
-    final rule = RedirectsTo.of(sharepoint)!;
+    final rule = RedirectsTo.of([sharepoint])!;
     const signed =
         'https://tenant.sharepoint.example/sites/team/_layouts/15/download.aspx'
         '?UniqueId=u&Translate=false&tempauth=SECRET&ApiVersion=2.0';
@@ -331,7 +331,7 @@ void main() {
 
     test('follows a hop that spells its site another way, fetching it at '
         'the host it was judged as', () {
-      final loopback = RedirectsTo.of(Origin.parse('https://127.0.0.1')!)!;
+      final loopback = RedirectsTo.of([Origin.parse('https://127.0.0.1')!])!;
       final follow = decide(
         loopback,
         Uri.parse('https://2130706433/x?tempauth=t'),
@@ -352,7 +352,7 @@ void main() {
       expect(
         GrantedRequest.under(
           ProposedRequest.get(sharepoint),
-          RedirectsTo.of(sharepoint)!,
+          RedirectsTo.of([sharepoint])!,
         ),
         isNull,
       );
@@ -367,9 +367,104 @@ void main() {
 
     test('is only ever https, since its query is a credential', () {
       expect(
-        RedirectsTo.of(Origin.parse('http://tenant.sharepoint.example')!),
+        RedirectsTo.of([Origin.parse('http://tenant.sharepoint.example')!]),
         isNull,
       );
+      expect(
+        RedirectsTo.of([
+          sharepoint,
+          Origin.parse('http://tenant-my.sharepoint.example')!,
+        ]),
+        isNull,
+        reason: 'one http site among https ones',
+      );
+    });
+
+    test('names at least one site', () {
+      expect(RedirectsTo.of(const []), isNull);
+    });
+
+    group('to several sites', () {
+      final oneDrive = Origin.parse('https://tenant-my.sharepoint.example')!;
+      final both = RedirectsTo.of([sharepoint, oneDrive])!;
+
+      for (final (what, hop, site) in [
+        ('the team site', signed, sharepoint),
+        (
+          'the OneDrive',
+          'https://tenant-my.sharepoint.example/personal/p/x?tempauth=t',
+          oneDrive,
+        ),
+      ]) {
+        test('follows the first hop to $what, with no sign-in', () {
+          final follow = decide(
+            both,
+            Uri.parse(hop),
+            method: Method.get,
+            alreadyFollowed: 0,
+          );
+          expect(
+            follow,
+            isA<FollowRedirect>()
+                .having((f) => f.fetch.site, 'fetch.site', site)
+                .having((f) => f.sendsSignIn, 'sendsSignIn', isFalse),
+          );
+        });
+      }
+
+      test('does not follow a site outside the set', () {
+        expect(
+          decide(
+            both,
+            Uri.parse('https://evil.example/x?tempauth=t'),
+            method: Method.get,
+            alreadyFollowed: 0,
+          ),
+          RedirectNotFollowed(
+            WhyNotFollowed.otherOrigin,
+            to: Origin.parse('https://evil.example'),
+          ),
+        );
+      });
+
+      test('does not follow a second hop, even into the set', () {
+        expect(
+          decide(
+            both,
+            Uri.parse(signed),
+            method: Method.get,
+            alreadyFollowed: 1,
+          ),
+          RedirectNotFollowed(WhyNotFollowed.tooManyRedirects, to: sharepoint),
+        );
+      });
+
+      test('holds two spellings of one site as one member', () {
+        final spelledTwice = RedirectsTo.of([
+          Origin.parse('https://127.0.0.1')!,
+          Origin.parse('https://2130706433')!,
+        ])!;
+        expect(spelledTwice.sites, hasLength(1));
+        expect(spelledTwice, RedirectsTo.of([Origin.parse('https://127.1')!]));
+      });
+
+      test('equals the same sites in any order', () {
+        final reversed = RedirectsTo.of([oneDrive, sharepoint])!;
+        expect(reversed, both);
+        expect(reversed.hashCode, both.hashCode);
+        expect(both, isNot(RedirectsTo.of([sharepoint])));
+      });
+
+      test('is not granted when the request\'s own origin is in the set', () {
+        expect(
+          GrantedRequest.under(ProposedRequest.get(oneDrive), both),
+          isNull,
+        );
+      });
+
+      test('cannot be changed through its sites', () {
+        expect(() => both.sites.add(origin), throwsUnsupportedError);
+      });
     });
   });
 
@@ -499,7 +594,7 @@ void main() {
     });
   });
 
-  group('isLocalNetworkAddress', () {
+  group('isNotPublicAddress', () {
     List<int> v4(String dotted) => [
       for (final part in dotted.split('.')) int.parse(part),
     ];
@@ -545,19 +640,19 @@ void main() {
       '255.255.255.255',
     ]) {
       test('refuses $address', () {
-        expect(isLocalNetworkAddress(v4(address)), isTrue);
+        expect(isNotPublicAddress(v4(address)), isTrue);
         expect(
-          isLocalNetworkAddress(Uri.parseIPv6Address('::ffff:$address')),
+          isNotPublicAddress(Uri.parseIPv6Address('::ffff:$address')),
           isTrue,
           reason: 'written inside IPv6',
         );
         expect(
-          isLocalNetworkAddress(Uri.parseIPv6Address('64:ff9b::$address')),
+          isNotPublicAddress(Uri.parseIPv6Address('64:ff9b::$address')),
           isTrue,
           reason: 'through well-known NAT64',
         );
         expect(
-          isLocalNetworkAddress(Uri.parseIPv6Address(sixToFour(address))),
+          isNotPublicAddress(Uri.parseIPv6Address(sixToFour(address))),
           isTrue,
           reason: 'inside 6to4',
         );
@@ -594,19 +689,19 @@ void main() {
       '223.255.255.255',
     ]) {
       test('allows $address', () {
-        expect(isLocalNetworkAddress(v4(address)), isFalse);
+        expect(isNotPublicAddress(v4(address)), isFalse);
         expect(
-          isLocalNetworkAddress(Uri.parseIPv6Address('::ffff:$address')),
+          isNotPublicAddress(Uri.parseIPv6Address('::ffff:$address')),
           isFalse,
           reason: 'written inside IPv6',
         );
         expect(
-          isLocalNetworkAddress(Uri.parseIPv6Address('64:ff9b::$address')),
+          isNotPublicAddress(Uri.parseIPv6Address('64:ff9b::$address')),
           isFalse,
           reason: 'through well-known NAT64',
         );
         expect(
-          isLocalNetworkAddress(Uri.parseIPv6Address(sixToFour(address))),
+          isNotPublicAddress(Uri.parseIPv6Address(sixToFour(address))),
           isFalse,
           reason: 'inside 6to4',
         );
@@ -651,7 +746,7 @@ void main() {
       '3fff:fff:ffff:ffff:ffff:ffff:ffff:ffff',
     ]) {
       test('refuses $address', () {
-        expect(isLocalNetworkAddress(Uri.parseIPv6Address(address)), isTrue);
+        expect(isNotPublicAddress(Uri.parseIPv6Address(address)), isTrue);
       });
     }
 
@@ -667,13 +762,13 @@ void main() {
       '3fff:1000::',
     ]) {
       test('allows $address', () {
-        expect(isLocalNetworkAddress(Uri.parseIPv6Address(address)), isFalse);
+        expect(isNotPublicAddress(Uri.parseIPv6Address(address)), isFalse);
       });
     }
 
     test('refuses an address of any other length', () {
-      expect(isLocalNetworkAddress(const []), isTrue);
-      expect(isLocalNetworkAddress(const [8, 8, 8]), isTrue);
+      expect(isNotPublicAddress(const []), isTrue);
+      expect(isNotPublicAddress(const [8, 8, 8]), isTrue);
     });
   });
 
@@ -682,7 +777,7 @@ void main() {
     final rules = <(RedirectRule, String)>[
       (RedirectsStayUnder(drive), 'https://graph.example.com/v1.0/drives/d/x'),
       (
-        RedirectsTo.of(sharepoint)!,
+        RedirectsTo.of([sharepoint])!,
         'https://tenant.sharepoint.example/x?tempauth=t',
       ),
       (const RedirectsToAnyPublicSite(), 'https://www.example.org/x?q=1'),

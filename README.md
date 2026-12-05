@@ -9,10 +9,10 @@ A web request, from proposal to response.
   only `ProposedRequest.change` (post, put, patch, delete) can.
 - `GrantedRequest` is one the airlock granted, carrying the `RedirectRule`
   of the rule that granted it: `FollowsNoRedirect`, `RedirectsStayUnder`
-  an `AddressPrefix`, `RedirectsTo` the one other site a signed download
-  is served from, or `RedirectsToAnyPublicSite`, never with a sign-in and
-  never into the local network (the driver checks each hop's resolved
-  address with `isLocalNetworkAddress` before sending). It is made only by
+  an `AddressPrefix`, `RedirectsTo` one of a set of other sites a signed
+  download is served from, or `RedirectsToAnyPublicSite`, never with a
+  sign-in and never off the public internet (the driver checks each
+  resolved address with `isNotPublicAddress` before sending). It is made only by
   `GrantedRequest.under`, which is null when the rule doesn't cover the
   request. `GrantedRequest.decide` is the
   one rule every driver applies to a hop, with the request's own method:

@@ -219,7 +219,16 @@ Object? encodeRedirectRule(RedirectRule rule) => switch (rule) {
     'rule': 'stayUnder',
     'under': encodeAddressPrefix(under),
   },
-  RedirectsTo(:final to) => {'rule': 'to', 'to': encodeOrigin(to)},
+  // Sorted, so one set of sites has one encoding.
+  RedirectsTo(:final sites) => {
+    'rule': 'to',
+    'to': [
+      for (final site
+          in sites.toList()
+            ..sort((a, b) => a.toString().compareTo(b.toString())))
+        encodeOrigin(site),
+    ],
+  },
   RedirectsToAnyPublicSite() => {'rule': 'toAnyPublicSite'},
 };
 
@@ -237,11 +246,7 @@ RedirectRule _redirectRule(Object? json, String field) {
         () => decodeAddressPrefix(map['under'], '$field.under'),
       ),
     ),
-    'to' when !map.containsKey('under') =>
-      RedirectsTo.of(
-            _readAt('$field.to', () => decodeOrigin(map['to'], '$field.to')),
-          ) ??
-          _refused('$field.to', 'not an https site'),
+    'to' when !map.containsKey('under') => _redirectsTo(map['to'], field),
     'toAnyPublicSite' when map.length == 1 => const RedirectsToAnyPublicSite(),
     'none' ||
     'stayUnder' ||
@@ -252,6 +257,23 @@ RedirectRule _redirectRule(Object? json, String field) {
       'not "none", "stayUnder", "to" or "toAnyPublicSite"',
     ),
   };
+}
+
+/// The sites of a `to` rule: a non-empty list of https sites, none named
+/// twice, so one set of sites is read from one spelling of it.
+RedirectsTo _redirectsTo(Object? json, String field) {
+  final sites = switch (json) {
+    final List<Object?> list => [
+      for (final (i, site) in list.indexed)
+        _readAt('$field.to[$i]', () => decodeOrigin(site, '$field.to[$i]')),
+    ],
+    _ => _refused('$field.to', 'not a list'),
+  };
+  if (sites.toSet().length != sites.length) {
+    _refused('$field.to', 'names a site twice');
+  }
+  return RedirectsTo.of(sites) ??
+      _refused('$field.to', 'empty, or a site that is not https');
 }
 
 // BodyToKeep

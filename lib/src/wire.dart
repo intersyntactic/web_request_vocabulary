@@ -263,17 +263,24 @@ RedirectRule _redirectRule(Object? json, String field) {
 /// twice, so one set of sites is read from one spelling of it.
 RedirectsTo _redirectsTo(Object? json, String field) {
   final sites = switch (json) {
+    [] => _refused('$field.to', 'empty'),
     final List<Object?> list => [
-      for (final (i, site) in list.indexed)
-        _readAt('$field.to[$i]', () => decodeOrigin(site, '$field.to[$i]')),
+      for (final (i, site) in list.indexed) _httpsSite(site, '$field.to[$i]'),
     ],
     _ => _refused('$field.to', 'not a list'),
   };
   if (sites.toSet().length != sites.length) {
     _refused('$field.to', 'names a site twice');
   }
-  return RedirectsTo.of(sites) ??
-      _refused('$field.to', 'empty, or a site that is not https');
+  // Unreachable: the list is non-empty and every site is https.
+  return RedirectsTo.of(sites) ?? _refused('$field.to', 'not readable');
+}
+
+/// One site of a `to` rule, refused at [field] when it is not https.
+Origin _httpsSite(Object? json, String field) {
+  final site = _readAt(field, () => decodeOrigin(json, field));
+  if (!site.value.isScheme('https')) _refused(field, 'not https');
+  return site;
 }
 
 // BodyToKeep

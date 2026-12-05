@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+- A reader refuses a `to` rule's empty list as `to: empty`, and a site
+  that isn't https at its own position, as `to[i]: not https`, instead of
+  one message naming both causes. It refuses the same input as before.
+
 ## 0.5.0
 
 Breaking, in the API and on the wire.

@@ -374,13 +374,9 @@ void main() {
       (
         'an http site',
         ['https://a.example', 'http://tenant.sharepoint.example'],
-        'redirects.to: empty, or a site that is not https',
+        'redirects.to[1]: not https',
       ),
-      (
-        'no site',
-        <String>[],
-        'redirects.to: empty, or a site that is not https',
-      ),
+      ('no site', <String>[], 'redirects.to: empty'),
       (
         'one site spelled two ways',
         ['https://127.0.0.1', 'https://2130706433'],
@@ -396,11 +392,7 @@ void main() {
         expect(
           () => decodeRedirectRule({'rule': 'to', 'to': to}),
           throwsA(
-            isA<FormatException>().having(
-              (e) => e.message,
-              'message',
-              contains(says),
-            ),
+            isA<FormatException>().having((e) => e.message, 'message', says),
           ),
         );
       });

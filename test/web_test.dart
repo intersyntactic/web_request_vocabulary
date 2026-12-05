@@ -329,16 +329,22 @@ void main() {
       });
     }
 
-    test('follows a hop that spells its site another way', () {
+    test('follows a hop that spells its site another way, fetching it at '
+        'the host it was judged as', () {
       final loopback = RedirectsTo.of(Origin.parse('https://127.0.0.1')!)!;
+      final follow = decide(
+        loopback,
+        Uri.parse('https://2130706433/x?tempauth=t'),
+        method: Method.get,
+        alreadyFollowed: 0,
+      );
       expect(
-        decide(
-          loopback,
-          Uri.parse('https://2130706433/x?tempauth=t'),
-          method: Method.get,
-          alreadyFollowed: 0,
+        follow,
+        isA<FollowRedirect>().having(
+          (f) => f.fetch.uri.toString(),
+          'fetch.uri',
+          'https://127.0.0.1/x?tempauth=t',
         ),
-        isA<FollowRedirect>(),
       );
     });
 
@@ -365,6 +371,55 @@ void main() {
         isNull,
       );
     });
+  });
+
+  group('a followed hop is fetched at the host it was judged as', () {
+    for (final (rule, site, hop, fetched) in [
+      (
+        RedirectsStayUnder(
+          AddressPrefix.of(
+            Origin.parse('https://127.0.0.1')!,
+            PathPrefix.parse('/d/')!,
+          ),
+        ),
+        'https://127.0.0.1',
+        'https://127.1/d/x',
+        'https://127.0.0.1/d/x',
+      ),
+      (
+        RedirectsStayUnder(
+          AddressPrefix.of(
+            Origin.parse('https://[::1]')!,
+            PathPrefix.parse('/d/')!,
+          ),
+        ),
+        'https://[::1]',
+        'https://[0:0::1]/d/x',
+        'https://[::1]/d/x',
+      ),
+      (
+        const RedirectsToAnyPublicSite(),
+        'https://graph.example.com',
+        'https://0x7f.1/x?q=1',
+        'https://127.0.0.1/x?q=1',
+      ),
+    ]) {
+      test('${rule.runtimeType}: $hop is fetched as $fetched', () {
+        final from = Origin.parse(site)!;
+        final granted = GrantedRequest.under(
+          ProposedRequest.get(from, path: WebPath.parse('/d/x')!),
+          rule,
+        )!;
+        expect(
+          granted.decide(Uri.parse(hop), alreadyFollowed: 0),
+          isA<FollowRedirect>().having(
+            (f) => f.fetch.uri.toString(),
+            'fetch.uri',
+            fetched,
+          ),
+        );
+      });
+    }
   });
 
   group('RedirectsToAnyPublicSite', () {

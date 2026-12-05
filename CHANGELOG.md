@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.4.1
+
+- A followed hop's `HopToFetch.uri` carries the host of `HopToFetch.site`,
+  the site the rule judged, not the hop's own spelling of it. Since 0.4.0
+  a hop to `https://2130706433` under a grant to `https://127.0.0.1` was
+  judged as `127.0.0.1` but handed to the driver as `2130706433`, leaving
+  the operating system's resolver to read that name its own way. It is now
+  fetched as `https://127.0.0.1`. Path, query and port are unchanged.
+
 ## 0.4.0
 
 Breaking: requires `is_web_address_vocabulary` ^0.2.0, whose `Origin`

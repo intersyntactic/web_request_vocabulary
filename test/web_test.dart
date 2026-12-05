@@ -504,6 +504,14 @@ void main() {
       for (final part in dotted.split('.')) int.parse(part),
     ];
 
+    /// [dotted] as the 6to4 prefix that carries it: 2002:AABB:CCDD::.
+    String sixToFour(String dotted) {
+      final hex = [
+        for (final b in v4(dotted)) b.toRadixString(16).padLeft(2, '0'),
+      ];
+      return '2002:${hex[0]}${hex[1]}:${hex[2]}${hex[3]}::1';
+    }
+
     for (final address in [
       '0.0.0.0',
       '0.255.255.255',
@@ -519,6 +527,22 @@ void main() {
       '172.31.255.255',
       '192.168.0.0',
       '192.168.255.255',
+      '192.0.0.0',
+      '192.0.0.255',
+      '192.0.2.0',
+      '192.0.2.255',
+      '192.88.99.0',
+      '192.88.99.255',
+      '198.18.0.0',
+      '198.19.255.255',
+      '198.51.100.0',
+      '198.51.100.255',
+      '203.0.113.0',
+      '203.0.113.255',
+      '224.0.0.0',
+      '239.255.255.255',
+      '240.0.0.0',
+      '255.255.255.255',
     ]) {
       test('refuses $address', () {
         expect(isLocalNetworkAddress(v4(address)), isTrue);
@@ -531,6 +555,11 @@ void main() {
           isLocalNetworkAddress(Uri.parseIPv6Address('64:ff9b::$address')),
           isTrue,
           reason: 'through well-known NAT64',
+        );
+        expect(
+          isLocalNetworkAddress(Uri.parseIPv6Address(sixToFour(address))),
+          isTrue,
+          reason: 'inside 6to4',
         );
       });
     }
@@ -550,6 +579,19 @@ void main() {
       '192.167.255.255',
       '192.169.0.0',
       '8.8.8.8',
+      '191.255.255.255',
+      '192.0.1.0',
+      '192.0.3.0',
+      '192.1.0.0',
+      '192.88.98.255',
+      '192.88.100.0',
+      '198.17.255.255',
+      '198.20.0.0',
+      '198.51.99.255',
+      '198.51.101.0',
+      '203.0.112.255',
+      '203.0.114.0',
+      '223.255.255.255',
     ]) {
       test('allows $address', () {
         expect(isLocalNetworkAddress(v4(address)), isFalse);
@@ -562,6 +604,11 @@ void main() {
           isLocalNetworkAddress(Uri.parseIPv6Address('64:ff9b::$address')),
           isFalse,
           reason: 'through well-known NAT64',
+        );
+        expect(
+          isLocalNetworkAddress(Uri.parseIPv6Address(sixToFour(address))),
+          isFalse,
+          reason: 'inside 6to4',
         );
       });
     }
@@ -577,6 +624,31 @@ void main() {
       'feff:ffff:ffff:ffff:ffff:ffff:ffff:ffff',
       '64:ff9b:1::',
       '64:ff9b:1:ffff:ffff:ffff:ffff:ffff',
+      // Outside global unicast, whatever it is.
+      '::2',
+      '::10.0.0.1',
+      '::127.0.0.1',
+      '::8.8.8.8',
+      '::fffe:a00:1',
+      '64:ff9b:2::',
+      '64:ff9b:0:1::a00:1',
+      '64:ff9a::a00:1',
+      '100::',
+      '1fff:ffff:ffff:ffff:ffff:ffff:ffff:ffff',
+      '4000::',
+      'fbff:ffff:ffff:ffff:ffff:ffff:ffff:ffff',
+      'fe00::',
+      'fe7f:ffff:ffff:ffff:ffff:ffff:ffff:ffff',
+      'ff02::1',
+      'ffff:ffff:ffff:ffff:ffff:ffff:ffff:ffff',
+      // Inside it, but not public.
+      '2001::',
+      '2001:0:4136:e378:8000:63bf:3fff:fdd2',
+      '2001:1ff:ffff:ffff:ffff:ffff:ffff:ffff',
+      '2001:db8::',
+      '2001:db8:ffff:ffff:ffff:ffff:ffff:ffff',
+      '3fff::',
+      '3fff:fff:ffff:ffff:ffff:ffff:ffff:ffff',
     ]) {
       test('refuses $address', () {
         expect(isLocalNetworkAddress(Uri.parseIPv6Address(address)), isTrue);
@@ -584,15 +656,15 @@ void main() {
     }
 
     for (final address in [
-      '::2',
-      'fe7f:ffff:ffff:ffff:ffff:ffff:ffff:ffff',
-      'fbff:ffff:ffff:ffff:ffff:ffff:ffff:ffff',
-      '64:ff9b:2::',
-      '64:ff9b:0:1::a00:1',
-      '64:ff9a::a00:1',
-      'fe00::',
+      '2000::',
+      '2001:200::',
       '2001:4860:4860::8888',
-      '::fffe:a00:1',
+      '2001:db7:ffff:ffff:ffff:ffff:ffff:ffff',
+      '2001:db9::',
+      '2002:808:808::1',
+      '2600::',
+      '3ffe:ffff:ffff:ffff:ffff:ffff:ffff:ffff',
+      '3fff:1000::',
     ]) {
       test('allows $address', () {
         expect(isLocalNetworkAddress(Uri.parseIPv6Address(address)), isFalse);

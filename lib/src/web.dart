@@ -322,48 +322,66 @@ final class RedirectsToAnyPublicSite extends _FollowingRule {
 }
 
 /// Whether [rawAddress], an IPv4 address's 4 bytes or an IPv6 address's
-/// 16, is one [RedirectsToAnyPublicSite] never connects to: this host
-/// (0.0.0.0/8, ::), loopback (127.0.0.0/8, ::1), private (10.0.0.0/8,
-/// 172.16.0.0/12, 192.168.0.0/16), shared (100.64.0.0/10, which a tailnet
-/// uses), link-local (169.254.0.0/16, which holds cloud metadata at
-/// 169.254.169.254, and fe80::/10), site-local (fec0::/10, deprecated but
-/// still routed inside some sites), unique-local (fc00::/7), local-use
-/// NAT64 (64:ff9b:1::/48), or any of the IPv4 ones written inside IPv6 as
-/// ::ffff:a.b.c.d or through well-known NAT64 as 64:ff9b::a.b.c.d, which a
-/// NAT64 gateway turns back into that IPv4 address. Any other length is
-/// treated as local, so an address it can't read is never connected to.
-bool isLocalNetworkAddress(List<int> rawAddress) {
-  if (rawAddress.length == 16) {
-    final mappedFromIPv4 =
-        rawAddress.take(10).every((b) => b == 0) &&
-        rawAddress[10] == 0xff &&
-        rawAddress[11] == 0xff;
-    if (mappedFromIPv4) return isLocalNetworkAddress(rawAddress.sublist(12));
-    final nat64 =
-        rawAddress[0] == 0x00 &&
-        rawAddress[1] == 0x64 &&
-        rawAddress[2] == 0xff &&
-        rawAddress[3] == 0x9b;
-    if (nat64 && rawAddress.sublist(4, 12).every((b) => b == 0)) {
-      return isLocalNetworkAddress(rawAddress.sublist(12));
-    }
-    if (nat64 && rawAddress[4] == 0x00 && rawAddress[5] == 0x01) return true;
-    final unspecifiedOrLoopback =
-        rawAddress.take(15).every((b) => b == 0) && rawAddress[15] <= 1;
-    return unspecifiedOrLoopback ||
-        (rawAddress[0] == 0xfe && rawAddress[1] & 0xc0 == 0x80) ||
-        (rawAddress[0] == 0xfe && rawAddress[1] & 0xc0 == 0xc0) ||
-        rawAddress[0] & 0xfe == 0xfc;
+/// 16, is one [RedirectsToAnyPublicSite] never connects to.
+///
+/// An IPv6 address is public only inside global unicast (2000::/3), and
+/// there not in IETF protocol assignments (2001::/23, which holds Teredo),
+/// documentation (2001:db8::/32, 3fff::/20), or 6to4 (2002::/16) carrying a
+/// refused IPv4 address. Anything else is refused: loopback, link-local,
+/// unique-local, multicast, IPv4-compatible (::a.b.c.d) and any range not
+/// yet assigned. The two outside it that stand for an IPv4 address,
+/// ::ffff:a.b.c.d and well-known NAT64 64:ff9b::a.b.c.d, are judged as that
+/// address.
+///
+/// An IPv4 address is refused in this host (0.0.0.0/8), private
+/// (10.0.0.0/8, 172.16.0.0/12, 192.168.0.0/16), shared (100.64.0.0/10,
+/// which a tailnet uses), loopback (127.0.0.0/8), link-local
+/// (169.254.0.0/16, which holds cloud metadata at 169.254.169.254), IETF
+/// protocol assignments (192.0.0.0/24), documentation (192.0.2.0/24,
+/// 198.51.100.0/24, 203.0.113.0/24), the 6to4 relay (192.88.99.0/24),
+/// benchmarking (198.18.0.0/15, which some sites use inside), multicast
+/// (224.0.0.0/4) and reserved (240.0.0.0/4, broadcast included).
+///
+/// Any other length is refused, so an address it can't read is never
+/// connected to.
+bool isLocalNetworkAddress(List<int> rawAddress) => switch (rawAddress) {
+  [final a, final b, final c, _] => _isLocalIPv4(a, b, c),
+  [...] when rawAddress.length == 16 => _isLocalIPv6(rawAddress),
+  _ => true,
+};
+
+bool _isLocalIPv4(int a, int b, int c) =>
+    a == 0 ||
+    a == 10 ||
+    (a == 100 && b & 0xc0 == 64) ||
+    a == 127 ||
+    (a == 169 && b == 254) ||
+    (a == 172 && b & 0xf0 == 16) ||
+    (a == 192 && b == 0 && (c == 0 || c == 2)) ||
+    (a == 192 && b == 88 && c == 99) ||
+    (a == 192 && b == 168) ||
+    (a == 198 && b & 0xfe == 18) ||
+    (a == 198 && b == 51 && c == 100) ||
+    (a == 203 && b == 0 && c == 113) ||
+    a >= 224;
+
+bool _isLocalIPv6(List<int> address) {
+  int piece(int i) => address[2 * i] << 8 | address[2 * i + 1];
+  final embeddedIPv4 = address.sublist(12);
+  final mappedFromIPv4 =
+      address.take(10).every((b) => b == 0) && piece(5) == 0xffff;
+  final wellKnownNat64 =
+      piece(0) == 0x64 &&
+      piece(1) == 0xff9b &&
+      address.sublist(4, 12).every((b) => b == 0);
+  if (mappedFromIPv4 || wellKnownNat64) {
+    return isLocalNetworkAddress(embeddedIPv4);
   }
-  if (rawAddress.length != 4) return true;
-  final [a, b, _, _] = rawAddress;
-  return a == 0 ||
-      a == 10 ||
-      a == 127 ||
-      (a == 100 && b & 0xc0 == 64) ||
-      (a == 169 && b == 254) ||
-      (a == 172 && b & 0xf0 == 16) ||
-      (a == 192 && b == 168);
+  if (address[0] & 0xe0 != 0x20) return true;
+  if (piece(0) == 0x2002) return isLocalNetworkAddress(address.sublist(2, 6));
+  return (piece(0) == 0x2001 && piece(1) < 0x200) ||
+      (piece(0) == 0x2001 && piece(1) == 0xdb8) ||
+      (piece(0) == 0x3fff && piece(1) < 0x1000);
 }
 
 /// [hop]'s http(s) site, or null when it is not an absolute http(s)

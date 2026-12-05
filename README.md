@@ -37,3 +37,14 @@ It holds types and does nothing. It depends only on other vocabularies
 (`is_outcome_vocabulary`, `is_sign_in_vocabulary`,
 `is_web_address_vocabulary`) and on `dart:core`, `dart:convert` and
 `dart:typed_data`.
+
+## Old readers
+
+`tool/old_readers_take_new_origins` checks that a program still on
+`is_web_address_vocabulary` 0.1.x reads every origin this package writes and
+writes it back unchanged, for when old and new versions run side by side.
+It isn't published. From that folder:
+
+```sh
+dart fetch_old_readers.dart && dart pub get && dart run bin/check.dart
+```

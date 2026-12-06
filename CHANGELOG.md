@@ -2,6 +2,17 @@
 
 ## Unreleased
 
+Breaking in the API; on the wire, every form a writer could make reads as
+before.
+
+- `RedirectNotFollowed` is a sealed class with two cases, so a reason
+  decides whether a site is named: `HopRefused(why, to: site)`, where
+  `why` is a `WhyHopRefused` and `to` is required, and `NoHop(why)`, where
+  `why` is a `WhyNoHop` (`notAWebAddress`, `noLocation`). `WhyNotFollowed`
+  is gone; the reasons keep their names, on the wire too.
+- A reader refuses a reason that names a site without one
+  (`notFollowed.to: missing`), and one that names none with one
+  (`notFollowed: carries a field its reason does not`).
 - A reader refuses a `to` rule's empty list as `to: empty`, and a site
   that isn't https at its own position, as `to[i]: not https`, instead of
   one message naming both causes. It refuses the same input as before.

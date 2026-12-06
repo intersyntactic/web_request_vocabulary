@@ -17,7 +17,9 @@ A web request, from proposal to response.
   request. `GrantedRequest.decide` is the
   one rule every driver applies to a hop, with the request's own method:
   `FollowRedirect` (a `HopToFetch`, and whether the grant lets the sign-in
-  go), or `RedirectNotFollowed` with a `WhyNotFollowed`. A hop that carries
+  go), or a `RedirectNotFollowed`: `HopRefused` with a `WhyHopRefused` and
+  the site the hop pointed at, or `NoHop` with a `WhyNoHop` when the 3xx
+  named no web address. A hop that carries
   the sign-in is bounded by the sign-in's own origins and paths too, which
   the driver holds with the secret.
 - `WebResponse` is the site's answer: a `SuccessfulResponse` (2xx, what the

@@ -16,6 +16,8 @@ before.
 - `RedirectsTo.of` takes an `Iterable<HttpsOrigin>`, and its `sites` is a
   `Set<HttpsOrigin>`, so an http site can't be named; `of` is null only
   for an empty list. Requires is_web_address_vocabulary ^0.2.1.
+- Requires is_sign_in_vocabulary ^0.1.4, whose `decodeSignIn` no longer
+  repeats the value it refused in its message.
 - A reader refuses a `to` rule's empty list as `to: empty`, and a site
   that isn't https at its own position, as `to[i]: not https`, instead of
   one message naming both causes. It refuses the same input as before.

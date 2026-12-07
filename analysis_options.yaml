@@ -15,6 +15,10 @@ plugins:
 # Strict: an implicit `dynamic` -- a cast that is not written, a generic left
 # raw, a type the compiler had to give up on -- is an error, not a silence.
 analyzer:
+  # A package of its own, whose old readers its fetch script downloads into
+  # a gitignored folder; analyzed from its own folder after that fetch.
+  exclude:
+    - tool/old_readers_take_new_origins/**
   language:
     strict-casts: true
     strict-inference: true

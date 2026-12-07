@@ -28,8 +28,9 @@ import 'web.dart';
 /// down: every hop it followed is named, in order, by its site
 /// ([HopToFetch.site]) in [WebResponse.redirects]. A 3xx it does not follow
 /// is the response: a [RedirectNotFollowedResponse] carrying that status and
-/// the driver's [WhyNotFollowed], the rule's own when the rule refused the
-/// hop. Where a hop pointed is only ever recorded as its site. When a hop it
+/// the driver's [RedirectNotFollowed], the rule's own when the rule refused
+/// the hop: a [HopRefused] when the 3xx named a web address, a [NoHop] when
+/// it named none. Where a hop pointed is only ever recorded as its site. When a hop it
 /// did follow fails (dropped, timed out), the outcome is [StoppedPartway]
 /// with no `done`: no [WebResponse] case is a 3xx that was followed, and
 /// since only a GET follows, nothing done at the origin is left unknown.

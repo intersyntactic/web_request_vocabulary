@@ -150,20 +150,20 @@ sealed class RedirectRule {
   RedirectDecision _decideFor(Uri hop, Method method, int alreadyFollowed) {
     final origin = _originOf(hop);
     if (origin == null) {
-      return const RedirectNotFollowed(WhyNotFollowed.notAWebAddress);
+      return const NoHop(WhyNoHop.notAWebAddress);
     }
     final rule = switch (this) {
       FollowsNoRedirect() => null,
       final _FollowingRule rule => rule,
     };
     if (rule == null) {
-      return RedirectNotFollowed(WhyNotFollowed.noRedirectGranted, to: origin);
+      return HopRefused(WhyHopRefused.noRedirectGranted, to: origin);
     }
     if (method != Method.get) {
-      return RedirectNotFollowed(WhyNotFollowed.notAGet, to: origin);
+      return HopRefused(WhyHopRefused.notAGet, to: origin);
     }
     if (alreadyFollowed < 0 || alreadyFollowed >= rule._mostFollowed) {
-      return RedirectNotFollowed(WhyNotFollowed.tooManyRedirects, to: origin);
+      return HopRefused(WhyHopRefused.tooManyRedirects, to: origin);
     }
     return rule._decideHop(hop, origin);
   }
@@ -209,20 +209,20 @@ final class RedirectsStayUnder extends _FollowingRule {
   @override
   RedirectDecision _decideHop(Uri hop, Origin origin) {
     if (hop.hasQuery || hop.hasFragment || hop.userInfo.isNotEmpty) {
-      return RedirectNotFollowed(
-        WhyNotFollowed.carriesQueryFragmentOrCredentials,
+      return HopRefused(
+        WhyHopRefused.carriesQueryFragmentOrCredentials,
         to: origin,
       );
     }
     if (origin != under.origin) {
-      return RedirectNotFollowed(WhyNotFollowed.otherOrigin, to: origin);
+      return HopRefused(WhyHopRefused.otherOrigin, to: origin);
     }
     final path = WebPath.parse(hop.path);
     if (path == null) {
-      return RedirectNotFollowed(WhyNotFollowed.pathNotCheckable, to: origin);
+      return HopRefused(WhyHopRefused.pathNotCheckable, to: origin);
     }
     if (!under.pathPrefix.covers(path)) {
-      return RedirectNotFollowed(WhyNotFollowed.outsidePrefix, to: origin);
+      return HopRefused(WhyHopRefused.outsidePrefix, to: origin);
     }
     return FollowRedirect._(
       fetch: HopToFetch._(hop, origin),
@@ -264,11 +264,11 @@ final class RedirectsTo extends _FollowingRule {
   @override
   RedirectDecision _decideHop(Uri hop, Origin origin) {
     if (!sites.contains(origin)) {
-      return RedirectNotFollowed(WhyNotFollowed.otherOrigin, to: origin);
+      return HopRefused(WhyHopRefused.otherOrigin, to: origin);
     }
     if (hop.hasFragment || hop.userInfo.isNotEmpty) {
-      return RedirectNotFollowed(
-        WhyNotFollowed.carriesQueryFragmentOrCredentials,
+      return HopRefused(
+        WhyHopRefused.carriesQueryFragmentOrCredentials,
         to: origin,
       );
     }
@@ -299,7 +299,7 @@ final class RedirectsTo extends _FollowingRule {
 /// only the driver can tell: before any byte reaches a hop's address, it
 /// checks each address the name resolved to with [isNotPublicAddress],
 /// connects only to one that passed, and otherwise answers
-/// [WhyNotFollowed.notPublicAddress].
+/// [WhyHopRefused.notPublicAddress].
 final class RedirectsToAnyPublicSite extends _FollowingRule {
   const RedirectsToAnyPublicSite();
 
@@ -312,8 +312,8 @@ final class RedirectsToAnyPublicSite extends _FollowingRule {
   @override
   RedirectDecision _decideHop(Uri hop, Origin origin) {
     if (hop.hasFragment || hop.userInfo.isNotEmpty) {
-      return RedirectNotFollowed(
-        WhyNotFollowed.carriesQueryFragmentOrCredentials,
+      return HopRefused(
+        WhyHopRefused.carriesQueryFragmentOrCredentials,
         to: origin,
       );
     }
@@ -456,13 +456,62 @@ final class HopToFetch {
   String toString() => site.toString();
 }
 
-/// Why a driver did not follow a redirect.
-enum WhyNotFollowed {
-  /// The grant follows no redirect.
-  noRedirectGranted,
+/// A redirect a driver did not follow, and why, said by the driver, never
+/// by the site: [HopRefused] when the 3xx named a web address, recording
+/// its site, or [NoHop] when it named none. The rest of where a hop pointed
+/// is not recorded, since a signed address carries its token there.
+sealed class RedirectNotFollowed extends RedirectDecision {
+  const RedirectNotFollowed._();
+}
 
+/// The 3xx pointed at a web address on [to], and the driver refused to go
+/// there because [why].
+final class HopRefused extends RedirectNotFollowed {
+  const HopRefused(this.why, {required this.to}) : super._();
+
+  final WhyHopRefused why;
+  final Origin to;
+
+  @override
+  bool operator ==(Object other) =>
+      other is HopRefused && other.why == why && other.to == to;
+
+  @override
+  int get hashCode => Object.hash(why, to);
+
+  @override
+  String toString() => 'HopRefused(${why.name}, to: $to)';
+}
+
+/// The 3xx named no web address to go to, because [why].
+final class NoHop extends RedirectNotFollowed {
+  const NoHop(this.why) : super._();
+
+  final WhyNoHop why;
+
+  @override
+  bool operator ==(Object other) => other is NoHop && other.why == why;
+
+  @override
+  int get hashCode => why.hashCode;
+
+  @override
+  String toString() => 'NoHop(${why.name})';
+}
+
+/// Why a driver named no hop for a 3xx.
+enum WhyNoHop {
   /// The hop is not an absolute http(s) address.
   notAWebAddress,
+
+  /// The 3xx named no address to go to.
+  noLocation,
+}
+
+/// Why a driver refused a hop to a web address.
+enum WhyHopRefused {
+  /// The grant follows no redirect.
+  noRedirectGranted,
 
   /// The hop carries a query, fragment or credentials, where a signed
   /// address keeps its token.
@@ -482,9 +531,6 @@ enum WhyNotFollowed {
   /// The request was not a [Method.get]; a driver follows only those.
   notAGet,
 
-  /// The 3xx named no address to go to.
-  noLocation,
-
   /// The request's sign-in is not for the hop's origin.
   signInNotForOrigin,
 
@@ -499,24 +545,6 @@ enum WhyNotFollowed {
   /// resolved to is one [isNotPublicAddress] refuses. Only the driver
   /// says this, before any byte reaches the address.
   notPublicAddress,
-}
-
-/// A redirect a driver did not follow: [why], said by the driver, never by
-/// the site, and the site [to] it pointed at when it was a web address.
-/// The rest of where it pointed is not recorded, since a signed address
-/// carries its token there.
-final class RedirectNotFollowed extends RedirectDecision {
-  const RedirectNotFollowed(this.why, {this.to});
-
-  final WhyNotFollowed why;
-  final Origin? to;
-
-  @override
-  bool operator ==(Object other) =>
-      other is RedirectNotFollowed && other.why == why && other.to == to;
-
-  @override
-  int get hashCode => Object.hash(why, to);
 }
 
 /// A [ProposedRequest] the airlock granted, following [redirects]: what a
@@ -620,7 +648,7 @@ final class SuccessfulStatus extends ResponseStatus {
 /// A 3xx status. A 304 Not Modified is one too: it answers only a
 /// conditional request, which a caller can't send (it writes no headers), so
 /// a driver that sees one reports it as a [RedirectNotFollowedResponse] with
-/// [WhyNotFollowed.noLocation].
+/// [WhyNoHop.noLocation].
 final class RedirectStatus extends ResponseStatus {
   const RedirectStatus._(super.code) : super._();
 }

@@ -315,25 +315,6 @@ void main() {
       );
     });
 
-    test('round-trips the notPublicAddress reason', () {
-      expect(
-        decodeRedirectNotFollowed(
-          _overTheWire(
-            encodeRedirectNotFollowed(
-              RedirectNotFollowed(
-                WhyNotFollowed.notPublicAddress,
-                to: Origin.parse('https://www.example.org'),
-              ),
-            ),
-          ),
-        ),
-        RedirectNotFollowed(
-          WhyNotFollowed.notPublicAddress,
-          to: Origin.parse('https://www.example.org'),
-        ),
-      );
-    });
-
     test('refuses an unknown rule', () {
       expect(
         () => decodeRedirectRule({'rule': 'match'}),
@@ -417,6 +398,64 @@ void main() {
     });
   });
 
+  group('RedirectNotFollowed', () {
+    for (final notFollowed in <RedirectNotFollowed>[
+      for (final why in WhyHopRefused.values)
+        HopRefused(why, to: Origin.parse('https://www.example.org')!),
+      for (final why in WhyNoHop.values) NoHop(why),
+    ]) {
+      test('round-trips $notFollowed', () {
+        expect(
+          decodeRedirectNotFollowed(
+            _overTheWire(encodeRedirectNotFollowed(notFollowed)),
+          ),
+          notFollowed,
+        );
+      });
+    }
+
+    test('no reason is both one that names a site and one that names none', () {
+      expect(
+        {for (final w in WhyHopRefused.values) w.name}
+            .intersection({for (final w in WhyNoHop.values) w.name}),
+        isEmpty,
+        reason: 'on the wire a reason is its name alone',
+      );
+    });
+
+    for (final (what, json, message) in [
+      (
+        'a reason that names a site, without one',
+        <String, Object?>{'why': 'otherOrigin'},
+        'notFollowed.to: missing',
+      ),
+      (
+        'a reason that names no site, with one',
+        <String, Object?>{'why': 'noLocation', 'to': 'https://a.example'},
+        'notFollowed: carries a field its reason does not',
+      ),
+      (
+        'a reason that names no site, with a null one',
+        <String, Object?>{'why': 'notAWebAddress', 'to': null},
+        'notFollowed: carries a field its reason does not',
+      ),
+      (
+        'a reason that names a site, with a null one',
+        <String, Object?>{'why': 'tooManyRedirects', 'to': null},
+        'notFollowed.to: not readable',
+      ),
+    ]) {
+      test('refuses $what', () {
+        expect(
+          () => decodeRedirectNotFollowed(json),
+          throwsA(
+            isA<FormatException>().having((e) => e.message, 'message', message),
+          ),
+        );
+      });
+    }
+  });
+
   group('ResponseBody', () {
     for (final body in [
       const NoBody(),
@@ -487,15 +526,14 @@ void main() {
       );
     });
 
-    for (final notFollowed in [
-      RedirectNotFollowed(
-        WhyNotFollowed.otherOrigin,
-        to: Origin.parse('https://tenant.sharepoint.example'),
+    for (final notFollowed in <RedirectNotFollowed>[
+      HopRefused(
+        WhyHopRefused.otherOrigin,
+        to: Origin.parse('https://tenant.sharepoint.example')!,
       ),
-      const RedirectNotFollowed(WhyNotFollowed.notAWebAddress),
-      const RedirectNotFollowed(WhyNotFollowed.tooManyRedirects),
+      const NoHop(WhyNoHop.notAWebAddress),
     ]) {
-      test('round-trips a redirect not followed: ${notFollowed.why}', () {
+      test('round-trips a response with $notFollowed', () {
         final decoded = decodeWebResponse(
           _overTheWire(
             encodeWebResponse(

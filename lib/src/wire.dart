@@ -425,10 +425,14 @@ S? _status<S extends ResponseStatus>(Map<String, Object?> map, String field) =>
 
 // RedirectNotFollowed
 
-Object? encodeRedirectNotFollowed(RedirectNotFollowed notFollowed) => {
-  'why': notFollowed.why.name,
-  if (notFollowed.to case final to?) 'to': encodeOrigin(to),
-};
+Object? encodeRedirectNotFollowed(RedirectNotFollowed notFollowed) =>
+    switch (notFollowed) {
+      HopRefused(:final why, :final to) => {
+        'why': why.name,
+        'to': encodeOrigin(to),
+      },
+      NoHop(:final why) => {'why': why.name},
+    };
 
 RedirectNotFollowed decodeRedirectNotFollowed(
   Object? json, [
@@ -436,16 +440,20 @@ RedirectNotFollowed decodeRedirectNotFollowed(
 ]) => _readAt(field, () {
   final map = _object(json, field, const {'why', 'to'});
   final why = _string(map['why'], '$field.why');
-  return RedirectNotFollowed(
-    WhyNotFollowed.values.where((w) => w.name == why).firstOrNull ??
-        _refused('$field.why', 'not a reason'),
-    to: map['to'] == null
-        ? null
-        : _readAt(
-                '$field.to',
-                () => Origin.parse(_string(map['to'], '$field.to')),
-              ) ??
-              _refused('$field.to', 'not a bare http(s) site'),
+  if (WhyNoHop.values.where((w) => w.name == why).firstOrNull
+      case final noHop?) {
+    if (map.containsKey('to')) {
+      _refused(field, 'carries a field its reason does not');
+    }
+    return NoHop(noHop);
+  }
+  final refused =
+      WhyHopRefused.values.where((w) => w.name == why).firstOrNull ??
+      _refused('$field.why', 'not a reason');
+  if (!map.containsKey('to')) _refused('$field.to', 'missing');
+  return HopRefused(
+    refused,
+    to: _readAt('$field.to', () => decodeOrigin(map['to'], '$field.to')),
   );
 });
 

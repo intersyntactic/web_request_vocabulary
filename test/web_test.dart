@@ -124,7 +124,7 @@ void main() {
           method: Method.get,
           alreadyFollowed: 0,
         ),
-        RedirectNotFollowed(WhyNotFollowed.noRedirectGranted, to: origin),
+        HopRefused(WhyHopRefused.noRedirectGranted, to: origin),
       );
     });
   });
@@ -143,16 +143,16 @@ void main() {
         alreadyFollowed: 2,
       )) {
         final FollowRedirect follow => follow,
-        RedirectNotFollowed(:final why) => fail('not followed: $why'),
+        final RedirectNotFollowed notFollowed => fail('$notFollowed'),
       };
       expect(follow.fetch.uri.toString(), address);
       expect(follow.fetch.site, origin);
       expect(follow.sendsSignIn, isTrue);
     });
 
-    const outsidePrefix = WhyNotFollowed.outsidePrefix;
-    const otherOrigin = WhyNotFollowed.otherOrigin;
-    const carriesToken = WhyNotFollowed.carriesQueryFragmentOrCredentials;
+    const outsidePrefix = WhyHopRefused.outsidePrefix;
+    const otherOrigin = WhyHopRefused.otherOrigin;
+    const carriesToken = WhyHopRefused.carriesQueryFragmentOrCredentials;
     for (final (what, hop, why, to) in [
       (
         'a sibling route',
@@ -182,13 +182,13 @@ void main() {
         'another port',
         'https://graph.example.com:8443/v1.0/drives/d/x',
         otherOrigin,
-        Origin.parse('https://graph.example.com:8443'),
+        Origin.parse('https://graph.example.com:8443')!,
       ),
       (
         'plain http',
         'http://graph.example.com/v1.0/drives/d/x',
         otherOrigin,
-        Origin.parse('http://graph.example.com'),
+        Origin.parse('http://graph.example.com')!,
       ),
       (
         'a signed address on another origin',
@@ -214,23 +214,23 @@ void main() {
         carriesToken,
         origin,
       ),
-      (
-        'a relative address',
-        '/v1.0/drives/d/x',
-        WhyNotFollowed.notAWebAddress,
-        null,
-      ),
-      (
-        'another scheme',
-        'ftp://graph.example.com/v1.0/drives/d/x',
-        WhyNotFollowed.notAWebAddress,
-        null,
-      ),
     ]) {
-      test('does not follow $what, saying why', () {
+      test('does not follow $what, saying why and naming its site', () {
         expect(
           decide(rule, Uri.parse(hop), method: Method.get, alreadyFollowed: 0),
-          RedirectNotFollowed(why, to: to),
+          HopRefused(why, to: to),
+        );
+      });
+    }
+
+    for (final (what, hop) in [
+      ('a relative address', '/v1.0/drives/d/x'),
+      ('another scheme', 'ftp://graph.example.com/v1.0/drives/d/x'),
+    ]) {
+      test('does not follow $what, naming no site', () {
+        expect(
+          decide(rule, Uri.parse(hop), method: Method.get, alreadyFollowed: 0),
+          const NoHop(WhyNoHop.notAWebAddress),
         );
       });
     }
@@ -253,7 +253,7 @@ void main() {
         alreadyFollowed: 0,
       )) {
         final FollowRedirect follow => follow,
-        RedirectNotFollowed(:final why) => fail('not followed: $why'),
+        final RedirectNotFollowed notFollowed => fail('$notFollowed'),
       };
       expect(follow.fetch.uri.toString(), signed);
       expect(
@@ -270,53 +270,39 @@ void main() {
         'a second hop, even to its site',
         signed,
         1,
-        WhyNotFollowed.tooManyRedirects,
+        WhyHopRefused.tooManyRedirects,
         sharepoint,
       ),
       (
         'a OneDrive site when it names the team site',
         'https://tenant-my.sharepoint.example/personal/p/x?tempauth=t',
         0,
-        WhyNotFollowed.otherOrigin,
-        Origin.parse('https://tenant-my.sharepoint.example'),
+        WhyHopRefused.otherOrigin,
+        Origin.parse('https://tenant-my.sharepoint.example')!,
       ),
       (
         'plain http to its host',
         'http://tenant.sharepoint.example/x?tempauth=t',
         0,
-        WhyNotFollowed.otherOrigin,
-        Origin.parse('http://tenant.sharepoint.example'),
+        WhyHopRefused.otherOrigin,
+        Origin.parse('http://tenant.sharepoint.example')!,
       ),
       (
         'credentials',
         'https://u:p@tenant.sharepoint.example/x?tempauth=t',
         0,
-        WhyNotFollowed.carriesQueryFragmentOrCredentials,
+        WhyHopRefused.carriesQueryFragmentOrCredentials,
         sharepoint,
       ),
       (
         'a fragment',
         'https://tenant.sharepoint.example/x?tempauth=t#f',
         0,
-        WhyNotFollowed.carriesQueryFragmentOrCredentials,
+        WhyHopRefused.carriesQueryFragmentOrCredentials,
         sharepoint,
       ),
-      (
-        'a relative address',
-        '/x?tempauth=t',
-        0,
-        WhyNotFollowed.notAWebAddress,
-        null,
-      ),
-      (
-        'its host with a trailing dot, a second spelling of the same machine',
-        'https://tenant.sharepoint.example./x?tempauth=t',
-        0,
-        WhyNotFollowed.notAWebAddress,
-        null,
-      ),
     ]) {
-      test('does not follow $what, saying why', () {
+      test('does not follow $what, saying why and naming its site', () {
         expect(
           decide(
             rule,
@@ -324,7 +310,22 @@ void main() {
             method: Method.get,
             alreadyFollowed: alreadyFollowed,
           ),
-          RedirectNotFollowed(why, to: to),
+          HopRefused(why, to: to),
+        );
+      });
+    }
+
+    for (final (what, hop) in [
+      ('a relative address', '/x?tempauth=t'),
+      (
+        'its host with a trailing dot, a second spelling of the same machine',
+        'https://tenant.sharepoint.example./x?tempauth=t',
+      ),
+    ]) {
+      test('does not follow $what, naming no site', () {
+        expect(
+          decide(rule, Uri.parse(hop), method: Method.get, alreadyFollowed: 0),
+          const NoHop(WhyNoHop.notAWebAddress),
         );
       });
     }
@@ -420,9 +421,9 @@ void main() {
             method: Method.get,
             alreadyFollowed: 0,
           ),
-          RedirectNotFollowed(
-            WhyNotFollowed.otherOrigin,
-            to: Origin.parse('https://evil.example'),
+          HopRefused(
+            WhyHopRefused.otherOrigin,
+            to: Origin.parse('https://evil.example')!,
           ),
         );
       });
@@ -435,7 +436,7 @@ void main() {
             method: Method.get,
             alreadyFollowed: 1,
           ),
-          RedirectNotFollowed(WhyNotFollowed.tooManyRedirects, to: sharepoint),
+          HopRefused(WhyHopRefused.tooManyRedirects, to: sharepoint),
         );
       });
 
@@ -529,7 +530,7 @@ void main() {
       test('follows $hop with no sign-in, recorded as its site', () {
         final follow = switch (decide(rule, Uri.parse(hop))) {
           final FollowRedirect follow => follow,
-          RedirectNotFollowed(:final why) => fail('not followed: $why'),
+          final RedirectNotFollowed notFollowed => fail('$notFollowed'),
         };
         expect(follow.fetch.uri.toString(), hop);
         expect(follow.sendsSignIn, isFalse);
@@ -544,9 +545,9 @@ void main() {
       test('does not follow $hop', () {
         expect(
           decide(rule, Uri.parse(hop)),
-          RedirectNotFollowed(
-            WhyNotFollowed.carriesQueryFragmentOrCredentials,
-            to: Origin.parse('https://www.example.org'),
+          HopRefused(
+            WhyHopRefused.carriesQueryFragmentOrCredentials,
+            to: Origin.parse('https://www.example.org')!,
           ),
         );
       });
@@ -568,10 +569,10 @@ void main() {
           hop,
           alreadyFollowed: RedirectsToAnyPublicSite.mostFollowed,
         ),
-        isA<RedirectNotFollowed>().having(
+        isA<HopRefused>().having(
           (n) => n.why,
           'why',
-          WhyNotFollowed.tooManyRedirects,
+          WhyHopRefused.tooManyRedirects,
         ),
       );
     });
@@ -796,7 +797,7 @@ void main() {
             method: Method.get,
             alreadyFollowed: 0,
           ),
-          const RedirectNotFollowed(WhyNotFollowed.notAWebAddress),
+          const NoHop(WhyNoHop.notAWebAddress),
         );
       });
     }
@@ -807,10 +808,10 @@ void main() {
             'would be sent again', () {
           expect(
             decide(rule, Uri.parse(hop), method: method, alreadyFollowed: 0),
-            isA<RedirectNotFollowed>().having(
+            isA<HopRefused>().having(
               (n) => n.why,
               'why',
-              WhyNotFollowed.notAGet,
+              WhyHopRefused.notAGet,
             ),
           );
         });
@@ -819,10 +820,10 @@ void main() {
       test('${rule.runtimeType} refuses a negative count', () {
         expect(
           decide(rule, Uri.parse(hop), method: Method.get, alreadyFollowed: -1),
-          isA<RedirectNotFollowed>().having(
+          isA<HopRefused>().having(
             (n) => n.why,
             'why',
-            WhyNotFollowed.tooManyRedirects,
+            WhyHopRefused.tooManyRedirects,
           ),
         );
       });
@@ -847,7 +848,7 @@ void main() {
           method: Method.get,
           alreadyFollowed: RedirectsStayUnder.mostFollowed,
         ),
-        RedirectNotFollowed(WhyNotFollowed.tooManyRedirects, to: origin),
+        HopRefused(WhyHopRefused.tooManyRedirects, to: origin),
       );
     });
 
@@ -858,7 +859,7 @@ void main() {
       test('an escaped dot-dot is not checkable, so not followed: $hop', () {
         expect(
           decide(RedirectsStayUnder(drive), Uri.parse(hop)),
-          RedirectNotFollowed(WhyNotFollowed.pathNotCheckable, to: origin),
+          HopRefused(WhyHopRefused.pathNotCheckable, to: origin),
         );
       });
     }
@@ -880,7 +881,7 @@ void main() {
           alreadyFollowed: 0,
         )) {
           final FollowRedirect follow => follow,
-          RedirectNotFollowed(:final why) => fail('not followed: $why'),
+          final RedirectNotFollowed notFollowed => fail('$notFollowed'),
         };
         expect(follow.fetch.site, origin);
         expect('${follow.fetch}', isNot(contains('SECRET')));

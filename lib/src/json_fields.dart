@@ -122,10 +122,12 @@ final class KeptScalar extends KeptJsonValue {
 /// null item doesn't fit. A null under a name that expects fields is kept
 /// as null, since a site writes one where a field has no value.
 ///
-/// It goes by name and can't see what a value means. Microsoft Graph's
-/// `webUrl` is an address that asks for a sign-in, but `url` under
-/// `thumbnails` is a link that works without one, so a rule must not name
-/// a field whose value is itself a credential.
+/// It goes by name and can't see what a value means, and one name can mean
+/// two things. In Microsoft Graph, `url` under `thumbnails` is a link that
+/// works without a sign-in, and so is `webUrl` under a sharing
+/// permission's `link` when its scope is anonymous, though a drive item's
+/// own `webUrl` asks for one. A rule must not name a field whose value can
+/// be a credential anywhere the rule applies.
 final class JsonFieldsToKeep extends KeptJsonValue {
   JsonFieldsToKeep._(this.fields);
 

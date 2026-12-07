@@ -431,6 +431,7 @@ ResponseBody _responseBody(Object? json, String field) {
 
 /// Whether [map] holds no key but `kind` and [key], which may be missing.
 bool _onlyBeside(Map<String, Object?> map, String key) =>
+    // wire-ok: a JSON object's own keys, read by decodeResponseBody
     map.keys.every((k) => k == 'kind' || k == key);
 
 // WebResponse

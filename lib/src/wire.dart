@@ -181,8 +181,8 @@ ProposedRequest _proposedFrom(Map<String, Object?> map, String field) {
       : WebPath.root;
   final signIn = map['signIn'] == null
       ? null
-      // Parsed here, not with decodeSignIn, whose refusal repeats the
-      // value it refused.
+      // Parsed here, not with decodeSignIn, so the refusal says what was
+      // wrong: _readAt would turn decodeSignIn's into "not readable".
       : SignIn.parse(_string(map['signIn'], '$field.signIn')) ??
             _refused('$field.signIn', 'not a sign-in');
   final body = map['body'] == null

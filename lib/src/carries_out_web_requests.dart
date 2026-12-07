@@ -10,9 +10,10 @@ import 'web.dart';
 /// sets `host` from the request's address and `authorization` from its
 /// sign-in itself.
 ///
-/// A [SuccessfulResponse]'s body comes back as [ProposedRequest.keep] asks:
-/// [TextBody] for text, [BytesBody] for bytes, [NoBody] otherwise. A text
-/// body that isn't UTF-8 is [StoppedPartway], never decoded loosely, and a
+/// Under [KeepsWholeBody], a [SuccessfulResponse]'s body comes back as
+/// [ProposedRequest.keep] asks: [TextBody] for text, [BytesBody] for bytes,
+/// [NoBody] otherwise. Under [KeepsJsonFields] it never does: see below.
+/// A text body that isn't UTF-8 is [StoppedPartway], never decoded loosely, and a
 /// [TextBody] keeps a leading byte order mark (U+FEFF), as a file read
 /// does. How large a body it keeps is the driver's to decide: one over that
 /// is [StoppedPartway], since every byte kept is recorded. Both are
@@ -20,8 +21,10 @@ import 'web.dart';
 ///
 /// Under [KeepsJsonFields], a 2xx body's bytes, within that same size,
 /// go to [KeepsJsonFields.keepFrom], and its result is the body: a
-/// [TextBody] of only the named fields, or a [BodyNotKept]. The body as
-/// sent is never kept, logged or decoded loosely instead.
+/// [TextBody] of only the named fields, or a [BodyNotKept], which takes the
+/// place of the text rules above (bytes that aren't UTF-8 are
+/// [BodyNotJson], not [StoppedPartway]). The body as sent is never kept,
+/// logged or decoded loosely instead.
 ///
 /// It follows a redirect only when [GrantedRequest.decide], given the count
 /// it has followed, returns a [FollowRedirect]. It fetches the hop's

@@ -5,11 +5,12 @@ sealed class JsonPathStep {
   const JsonPathStep();
 }
 
-/// The value under [name] in an object.
+/// The value under [name] in an object. A [JsonFieldName] holds no `@`, so
+/// no path can name a JSON annotation.
 final class JsonKey extends JsonPathStep {
   const JsonKey(this.name);
 
-  final String name;
+  final JsonFieldName name;
 
   @override
   bool operator ==(Object other) => other is JsonKey && other.name == name;
@@ -69,27 +70,28 @@ final class JsonPath {
   ].join();
 }
 
-/// A key a [JsonFieldsToKeep] may name: not empty, and holding no `@`.
+/// A key of a JSON object that a rule may name, as a [JsonFieldsToKeep] or
+/// a [JsonKey] does: not empty, and holding no `@`.
 ///
 /// An `@` marks a JSON annotation, as an OData service writes them: on an
 /// object (`@microsoft.graph.downloadUrl`, a link anyone holding it can
 /// download with) and on a property (`content@odata.mediaReadLink`). None
-/// can be kept, so a rule can't let one through by naming it.
-final class KeptFieldName implements Comparable<KeptFieldName> {
-  const KeptFieldName._(this.value);
+/// can be named, so a rule can't let one through by naming it.
+final class JsonFieldName implements Comparable<JsonFieldName> {
+  const JsonFieldName._(this.value);
 
   /// [raw] as a name, or null when it is empty or holds an `@`.
-  static KeptFieldName? parse(String raw) =>
-      raw.isEmpty || raw.contains('@') ? null : KeptFieldName._(raw);
+  static JsonFieldName? parse(String raw) =>
+      raw.isEmpty || raw.contains('@') ? null : JsonFieldName._(raw);
 
   final String value;
 
   @override
-  int compareTo(KeptFieldName other) => value.compareTo(other.value);
+  int compareTo(JsonFieldName other) => value.compareTo(other.value);
 
   @override
   bool operator ==(Object other) =>
-      other is KeptFieldName && other.value == value;
+      other is JsonFieldName && other.value == value;
 
   @override
   int get hashCode => value.hashCode;
@@ -103,8 +105,9 @@ sealed class KeptJsonValue {
   const KeptJsonValue();
 }
 
-/// The value kept as it is: only a string, a number, true, false or null.
-/// An object or a list there doesn't fit, since it could hold anything.
+/// The value kept as it is: only a string, a finite number, true, false or
+/// null. An object or a list there doesn't fit, since it could hold
+/// anything; nor does a number too large to write back.
 final class KeptScalar extends KeptJsonValue {
   const KeptScalar();
 }
@@ -115,8 +118,9 @@ final class KeptScalar extends KeptJsonValue {
 /// Applied to an object, it keeps each named key that is there; one that
 /// isn't stays missing, since a site leaves a field out where it doesn't
 /// apply (Microsoft Graph writes `folder` only on a folder). Applied to a
-/// list, it is applied to each item, and each item must be an object. A
-/// null where fields are expected is kept as null: it holds nothing.
+/// list, it is applied to each item, and each item must be an object: a
+/// null item doesn't fit. A null under a name that expects fields is kept
+/// as null, since a site writes one where a field has no value.
 ///
 /// It goes by name and can't see what a value means. Microsoft Graph's
 /// `webUrl` is an address that asks for a sign-in, but `url` under
@@ -126,7 +130,7 @@ final class JsonFieldsToKeep extends KeptJsonValue {
   JsonFieldsToKeep._(this.fields);
 
   /// [fields] as fields to keep, or null when there are none.
-  static JsonFieldsToKeep? of(Map<KeptFieldName, KeptJsonValue> fields) =>
+  static JsonFieldsToKeep? of(Map<JsonFieldName, KeptJsonValue> fields) =>
       fields.isEmpty
       ? null
       : JsonFieldsToKeep._(
@@ -137,7 +141,7 @@ final class JsonFieldsToKeep extends KeptJsonValue {
         );
 
   /// Sorted by name.
-  final Map<KeptFieldName, KeptJsonValue> fields;
+  final Map<JsonFieldName, KeptJsonValue> fields;
 
   _Fit _apply(Object? json, JsonPath at) => switch (json) {
     null => const _Fits(null),
@@ -170,10 +174,13 @@ final class JsonFieldsToKeep extends KeptJsonValue {
     for (final MapEntry(key: name, value: rule) in fields.entries) {
       if (!object.containsKey(name.value)) continue;
       final value = object[name.value];
-      final valueAt = at._then(JsonKey(name.value));
+      final valueAt = at._then(JsonKey(name));
       final fit = switch (rule) {
+        // A number too large for a double (1e400) decodes as infinity,
+        // which can't be written back as JSON.
         KeptScalar() => switch (value) {
-          null || String() || num() || bool() => _Fits(value),
+          null || String() || bool() => _Fits(value),
+          final num n when n.isFinite => _Fits(n),
           _ => _Misfit(valueAt),
         },
         final JsonFieldsToKeep nested => nested._apply(value, valueAt),
@@ -210,11 +217,17 @@ final class _Misfit extends _Fit {
 /// whole from the rule that granted it, so the model can't widen it.
 sealed class ResponseBodyRule {
   const ResponseBodyRule();
+
+  /// Whether this rule can be granted to a request keeping [keep].
+  bool pairsWith(BodyToKeep keep);
 }
 
 /// The body as [ProposedRequest.keep] asks.
 final class KeepsWholeBody extends ResponseBodyRule {
   const KeepsWholeBody();
+
+  @override
+  bool pairsWith(BodyToKeep keep) => true;
 }
 
 /// Only [fields] of a JSON body, for a request that keeps text. The driver
@@ -223,6 +236,9 @@ final class KeepsJsonFields extends ResponseBodyRule {
   const KeepsJsonFields(this.fields);
 
   final JsonFieldsToKeep fields;
+
+  @override
+  bool pairsWith(BodyToKeep keep) => keep == BodyToKeep.text;
 
   /// [bytes], a 2xx response's body, as a [TextBody] holding only
   /// [fields], or a [BodyNotKept] saying why not; never the body as sent.
@@ -277,8 +293,10 @@ final class BodyNotJson extends BodyNotKept {
 }
 
 /// The body was JSON, but at [at] a value isn't what the rule names there.
-/// [at] holds only the rule's own names and list positions, never a key
-/// of the body's that the rule didn't name.
+/// [KeepsJsonFields.keepFrom] builds [at] from the rule's own names and
+/// list positions, never a key of the body's that the rule didn't name.
+/// One read back from the wire is the driver's word for that; its names
+/// are [JsonFieldName]s, so at least none is a JSON annotation.
 final class BodyDoesNotFitFields extends BodyNotKept {
   const BodyDoesNotFitFields(this.at);
 

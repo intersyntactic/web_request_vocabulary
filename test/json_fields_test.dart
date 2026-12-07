@@ -4,7 +4,7 @@ import 'package:is_web_address_vocabulary/is_web_address_vocabulary.dart';
 import 'package:is_web_request_vocabulary/is_web_request_vocabulary.dart';
 import 'package:test/test.dart';
 
-KeptFieldName _name(String raw) => KeptFieldName.parse(raw)!;
+JsonFieldName _name(String raw) => JsonFieldName.parse(raw)!;
 
 JsonFieldsToKeep _fields(Map<String, KeptJsonValue> fields) =>
     JsonFieldsToKeep.of({
@@ -38,7 +38,7 @@ Object? _kept(ResponseBody body) => switch (body) {
 JsonPath _at(List<Object> steps) => JsonPath([
   for (final step in steps)
     switch (step) {
-      final String name => JsonKey(name),
+      final String name => JsonKey(_name(name)),
       final int index => JsonIndex.of(index)!,
       _ => fail('not a step: $step'),
     },
@@ -50,10 +50,10 @@ Matcher _doesNotFitAt(List<Object> steps) =>
 const _token = 'tempauth=eyJ0eXAiOiJKV1QiLCJh-SECRET';
 
 void main() {
-  group('KeptFieldName', () {
+  group('JsonFieldName', () {
     test('is any text without an @', () {
-      expect(KeptFieldName.parse('childCount')?.value, 'childCount');
-      expect(KeptFieldName.parse('odata.type')?.value, 'odata.type');
+      expect(JsonFieldName.parse('childCount')?.value, 'childCount');
+      expect(JsonFieldName.parse('odata.type')?.value, 'odata.type');
     });
 
     for (final raw in [
@@ -64,7 +64,7 @@ void main() {
       'content@odata.mediaReadLink',
       'name@',
     ]) {
-      test('refuses "$raw"', () => expect(KeptFieldName.parse(raw), isNull));
+      test('refuses "$raw"', () => expect(JsonFieldName.parse(raw), isNull));
     }
   });
 
@@ -252,6 +252,20 @@ void main() {
         expect(body, _doesNotFitAt(['value', 2, 'name']));
         expect(jsonEncode(encodeResponseBody(body)), isNot(contains('SECRET')));
       });
+
+      // Written as bytes: jsonEncode can't write infinity, which is the
+      // point.
+      for (final number in ['1e400', '-1e400']) {
+        test('a number too large to write back, $number', () {
+          final bytes = utf8.encode('{"value": [{"size": $number}]}');
+          expect(_listing.keepFrom(bytes), _doesNotFitAt(['value', 0, 'size']));
+        });
+      }
+    });
+
+    test('keeps a large but finite number', () {
+      final rule = KeepsJsonFields(_fields({'n': _scalar}));
+      expect(_kept(rule.keepFrom(utf8.encode('{"n": 1e300}'))), {'n': 1e300});
     });
 
     group('is not JSON', () {
@@ -350,7 +364,7 @@ void main() {
       };
       expect(
         () => decodeGrantedRequest(json),
-        refusing('request.keeps: keeps JSON fields of a body not kept as text'),
+        refusing('request.keeps: cannot be granted to this request'),
       );
     });
 
@@ -437,6 +451,18 @@ void main() {
         },
       );
     });
+
+    for (final key in ['@microsoft.graph.downloadUrl', 'url@odata.x', '']) {
+      test('refuses "$key" as a key in a path', () {
+        expect(
+          () => decodeResponseBody({
+            'kind': 'doesNotFitFields',
+            'at': ['value', key],
+          }),
+          refusing('body.at[1]: a key that is empty or holds "@"'),
+        );
+      });
+    }
 
     test('refuses a negative position', () {
       expect(

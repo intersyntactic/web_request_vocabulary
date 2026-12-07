@@ -168,11 +168,11 @@ GrantedRequest decodeGrantedRequest(
   final redirects = decodeRedirectRule(map['redirects'], '$field.redirects');
   final keeps = decodeResponseBodyRule(map['keeps'], '$field.keeps');
   final proposed = _proposedFrom(map, field);
-  if (keeps is KeepsJsonFields && proposed.keep != BodyToKeep.text) {
-    _refused('$field.keeps', 'keeps JSON fields of a body not kept as text');
-  }
   return GrantedRequest.under(proposed, redirects, keeps: keeps) ??
-      _refused('$field.redirects', 'cannot be granted to this request');
+      // Names the rule under() refused, for whoever reads the message.
+      (keeps.pairsWith(proposed.keep)
+          ? _refused('$field.redirects', 'cannot be granted to this request')
+          : _refused('$field.keeps', 'cannot be granted to this request'));
 });
 
 ProposedRequest _proposedFrom(Map<String, Object?> map, String field) {
@@ -342,7 +342,7 @@ JsonFieldsToKeep _fields(Object? json, String field) {
   };
   return JsonFieldsToKeep.of({
         for (final MapEntry(:key, :value) in map.entries)
-          KeptFieldName.parse(key) ??
+          JsonFieldName.parse(key) ??
               _refused(
                 field,
                 'names a field that is empty or holds "@"',
@@ -361,7 +361,7 @@ JsonFieldsToKeep _fields(Object? json, String field) {
 Object? encodeJsonPath(JsonPath path) => [
   for (final step in path.steps)
     switch (step) {
-      JsonKey(:final name) => name,
+      JsonKey(:final name) => name.value,
       JsonIndex(:final index) => index,
     },
 ];
@@ -375,7 +375,10 @@ JsonPath decodeJsonPath(Object? json, [String field = 'path']) =>
       return JsonPath([
         for (final (i, step) in list.indexed)
           switch (step) {
-            final String name => JsonKey(name),
+            final String name => JsonKey(
+              JsonFieldName.parse(name) ??
+                  _refused('$field[$i]', 'a key that is empty or holds "@"'),
+            ),
             final int index =>
               JsonIndex.of(index) ?? _refused('$field[$i]', 'negative'),
             _ => _refused('$field[$i]', 'not a key or a position'),

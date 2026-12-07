@@ -567,15 +567,13 @@ final class GrantedRequest {
   /// sign-in would
   /// escape what a prefix confines; redirects to any public site while
   /// [proposed] has a sign-in, which such a rule is never paired with; or
-  /// [keeps] keeps JSON fields while [proposed] doesn't keep text.
+  /// [keeps] doesn't [ResponseBodyRule.pairsWith] what [proposed] keeps.
   static GrantedRequest? under(
     ProposedRequest proposed,
     RedirectRule redirects, {
     required ResponseBodyRule keeps,
   }) {
-    if (keeps is KeepsJsonFields && proposed.keep != BodyToKeep.text) {
-      return null;
-    }
+    if (!keeps.pairsWith(proposed.keep)) return null;
     return switch (redirects) {
       RedirectsStayUnder(:final under)
           when !under.covers(proposed.origin, proposed.path) =>

@@ -266,6 +266,8 @@ int _decodePrivate(Object? json) => 1;
         'decodeGrantedRequest',
         'decodeRedirectRule',
         'decodeBodyToKeep',
+        'decodeResponseBodyRule',
+        'decodeJsonPath',
         'decodeResponseBody',
         'decodeWebResponse',
         'decodeRedirectNotFollowed',

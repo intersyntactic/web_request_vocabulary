@@ -1,7 +1,10 @@
+import 'dart:convert';
 import 'dart:typed_data';
 
 import 'package:is_sign_in_vocabulary/is_sign_in_vocabulary.dart';
 import 'package:is_web_address_vocabulary/is_web_address_vocabulary.dart';
+
+part 'json_fields.dart';
 
 /// What a [ProposedRequest] asks of its origin.
 enum Method {
@@ -551,34 +554,49 @@ enum WhyHopRefused {
   notPublicAddress,
 }
 
-/// A [ProposedRequest] the airlock granted, following [redirects]: what a
+/// A [ProposedRequest] the airlock granted, following [redirects] and
+/// keeping what [keeps] lets through of its body: what a
 /// [CarriesOutWebRequests] is given. Made only by [GrantedRequest.under].
 final class GrantedRequest {
-  const GrantedRequest._(this.proposed, this.redirects);
+  const GrantedRequest._(this.proposed, this.redirects, this.keeps);
 
-  /// [proposed], granted to follow [redirects], or null when [redirects]
+  /// [proposed], granted to follow [redirects] and keep what [keeps] lets
+  /// through, or null when [redirects]
   /// stays under a prefix that doesn't cover [proposed] itself; redirects
   /// to sites that include [proposed]'s own origin, where a hop without its
   /// sign-in would
-  /// escape what a prefix confines; or redirects to any public site while
-  /// [proposed] has a sign-in, which such a rule is never paired with.
+  /// escape what a prefix confines; redirects to any public site while
+  /// [proposed] has a sign-in, which such a rule is never paired with; or
+  /// [keeps] doesn't [ResponseBodyRule.pairsWith] what [proposed] keeps.
   static GrantedRequest? under(
     ProposedRequest proposed,
-    RedirectRule redirects,
-  ) => switch (redirects) {
-    RedirectsStayUnder(:final under)
-        when !under.covers(proposed.origin, proposed.path) =>
-      null,
-    final RedirectsTo rule when rule._includes(proposed.origin) => null,
-    RedirectsToAnyPublicSite() when proposed.signIn != null => null,
-    FollowsNoRedirect() ||
-    RedirectsStayUnder() ||
-    RedirectsTo() ||
-    RedirectsToAnyPublicSite() => GrantedRequest._(proposed, redirects),
-  };
+    RedirectRule redirects, {
+    required ResponseBodyRule keeps,
+  }) {
+    if (!keeps.pairsWith(proposed.keep)) return null;
+    return switch (redirects) {
+      RedirectsStayUnder(:final under)
+          when !under.covers(proposed.origin, proposed.path) =>
+        null,
+      final RedirectsTo rule when rule._includes(proposed.origin) => null,
+      RedirectsToAnyPublicSite() when proposed.signIn != null => null,
+      FollowsNoRedirect() ||
+      RedirectsStayUnder() ||
+      RedirectsTo() ||
+      RedirectsToAnyPublicSite() => GrantedRequest._(
+        proposed,
+        redirects,
+        keeps,
+      ),
+    };
+  }
 
   final ProposedRequest proposed;
   final RedirectRule redirects;
+
+  /// What of a 2xx body comes back: under [KeepsJsonFields], only what its
+  /// [KeepsJsonFields.keepFrom] returns.
+  final ResponseBodyRule keeps;
 
   /// Whether the driver may follow a redirect to [hop], the absolute
   /// address it points to, having already followed [alreadyFollowed]: a
@@ -591,7 +609,8 @@ final class GrantedRequest {
       redirects._decideFor(hop, proposed.method, alreadyFollowed);
 }
 
-/// A response's body, as its [ProposedRequest.keep] asked.
+/// A response's body, as its [ProposedRequest.keep] asked and its
+/// [GrantedRequest.keeps] let through.
 sealed class ResponseBody {
   const ResponseBody();
 }

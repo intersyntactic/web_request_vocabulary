@@ -2,9 +2,27 @@
 
 ## Unreleased
 
-Breaking in the API; on the wire, every form a writer could make reads as
-before.
+Breaking, in the API and on the wire: a granted request carries a
+required `keeps` rule, so a 0.5 reader refuses one and a 0.6 reader
+refuses one without it.
 
+- A grant says what of a 2xx body comes back, carried whole like its
+  redirect rule, so the model can't widen it: `GrantedRequest.under`
+  takes a required `keeps:`, a `ResponseBodyRule`. `KeepsWholeBody` is
+  what every grant did before. `KeepsJsonFields(fields)`, only for a
+  request that keeps text, keeps only the named fields of a JSON body
+  (an allowlist, applied inside objects and to each object of a list),
+  so the pre-signed download links in a Microsoft Graph listing never
+  reach the model. A name holding `@` can't be built, so no JSON
+  annotation can be kept. A driver gives the body's bytes to
+  `KeepsJsonFields.keepFrom`.
+- A body the rule can't keep is a `BodyNotKept`, a new `ResponseBody`
+  case: `BodyNotJson`, or `BodyDoesNotFitFields(at)`, where `at` is a
+  `JsonPath` made only of the rule's names and list positions.
+- On the wire, `keeps` is `{"rule": "wholeBody"}` or `{"rule":
+  "jsonFields", "fields": {...}}`, each name holding `true` or its nested
+  fields, sorted; a body not kept is `{"kind": "notJson"}` or `{"kind":
+  "doesNotFitFields", "at": [...]}`.
 - `RedirectNotFollowed` is a sealed class with two cases, so a reason
   decides whether a site is named: `HopRefused(why, to: site)`, where
   `why` is a `WhyHopRefused` and `to` is required, and `NoHop(why)`, where

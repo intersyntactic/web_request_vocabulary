@@ -6,6 +6,10 @@ import 'package:is_web_address_vocabulary/is_web_address_vocabulary.dart';
 import 'package:is_web_request_vocabulary/is_web_request_vocabulary.dart';
 import 'package:test/test.dart';
 
+/// [RedirectsTo.of] [sites], each an https site.
+RedirectsTo? _redirectsTo(List<Origin> sites) =>
+    RedirectsTo.of([for (final site in sites) HttpsOrigin.of(site)!]);
+
 /// [json] read through a real JSON text, as it crosses a socket.
 Object? _overTheWire(Object? json) => jsonDecode(jsonEncode(json));
 
@@ -204,8 +208,8 @@ void main() {
     for (final rule in [
       const FollowsNoRedirect(),
       RedirectsStayUnder(under),
-      RedirectsTo.of([Origin.parse('https://tenant.sharepoint.example')!])!,
-      RedirectsTo.of([
+      _redirectsTo([Origin.parse('https://tenant.sharepoint.example')!])!,
+      _redirectsTo([
         Origin.parse('https://tenant.sharepoint.example')!,
         Origin.parse('https://tenant-my.sharepoint.example')!,
       ])!,
@@ -268,7 +272,7 @@ void main() {
       expect(
         () => decodeGrantedRequest(
           _with(encodeGrantedRequest(granted), {
-            'redirects': encodeRedirectRule(RedirectsTo.of([origin])!),
+            'redirects': encodeRedirectRule(_redirectsTo([origin])!),
           }),
         ),
         throwsA(
@@ -382,8 +386,8 @@ void main() {
     test('writes "to" sorted, so one set has one encoding', () {
       final a = Origin.parse('https://a.example')!;
       final b = Origin.parse('https://b.example')!;
-      final written = encodeRedirectRule(RedirectsTo.of([b, a])!);
-      expect(written, encodeRedirectRule(RedirectsTo.of([a, b])!));
+      final written = encodeRedirectRule(_redirectsTo([b, a])!);
+      expect(written, encodeRedirectRule(_redirectsTo([a, b])!));
       expect(written, {
         'rule': 'to',
         'to': ['https://a.example', 'https://b.example'],

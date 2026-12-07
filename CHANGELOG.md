@@ -13,6 +13,9 @@ before.
 - A reader refuses a reason that names a site without one
   (`notFollowed.to: missing`), and one that names none with one
   (`notFollowed: carries a field its reason does not`).
+- `RedirectsTo.of` takes an `Iterable<HttpsOrigin>`, and its `sites` is a
+  `Set<HttpsOrigin>`, so an http site can't be named; `of` is null only
+  for an empty list. Requires is_web_address_vocabulary ^0.2.1.
 - A reader refuses a `to` rule's empty list as `to: empty`, and a site
   that isn't https at its own position, as `to[i]: not https`, instead of
   one message naming both causes. It refuses the same input as before.

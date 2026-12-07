@@ -246,24 +246,28 @@ final class RedirectsStayUnder extends _FollowingRule {
 final class RedirectsTo extends _FollowingRule {
   const RedirectsTo._(this.sites);
 
-  /// Redirects to one of [sites], or null when there are none or one is
-  /// not https. Two spellings of one site are one member.
-  static RedirectsTo? of(Iterable<Origin> sites) {
-    final members = Set<Origin>.unmodifiable(sites);
-    if (members.isEmpty || members.any((s) => !s.value.isScheme('https'))) {
-      return null;
-    }
-    return RedirectsTo._(members);
+  /// Redirects to one of [sites], or null when there are none. Two
+  /// spellings of one site are one member.
+  static RedirectsTo? of(Iterable<HttpsOrigin> sites) {
+    final members = Set<HttpsOrigin>.unmodifiable(sites);
+    return members.isEmpty ? null : RedirectsTo._(members);
   }
 
-  final Set<Origin> sites;
+  final Set<HttpsOrigin> sites;
+
+  /// Whether [origin] is one of [sites]. A `Set<HttpsOrigin>` never contains
+  /// a plain [Origin], so it is narrowed first; an http one is in no set.
+  bool _includes(Origin origin) => switch (HttpsOrigin.of(origin)) {
+    final HttpsOrigin site => sites.contains(site),
+    null => false,
+  };
 
   @override
   int get _mostFollowed => 1;
 
   @override
   RedirectDecision _decideHop(Uri hop, Origin origin) {
-    if (!sites.contains(origin)) {
+    if (!_includes(origin)) {
       return HopRefused(WhyHopRefused.otherOrigin, to: origin);
     }
     if (hop.hasFragment || hop.userInfo.isNotEmpty) {
@@ -565,7 +569,7 @@ final class GrantedRequest {
     RedirectsStayUnder(:final under)
         when !under.covers(proposed.origin, proposed.path) =>
       null,
-    RedirectsTo(:final sites) when sites.contains(proposed.origin) => null,
+    final RedirectsTo rule when rule._includes(proposed.origin) => null,
     RedirectsToAnyPublicSite() when proposed.signIn != null => null,
     FollowsNoRedirect() ||
     RedirectsStayUnder() ||

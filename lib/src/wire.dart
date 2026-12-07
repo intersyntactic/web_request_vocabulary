@@ -226,7 +226,7 @@ Object? encodeRedirectRule(RedirectRule rule) => switch (rule) {
       for (final site
           in sites.toList()
             ..sort((a, b) => a.toString().compareTo(b.toString())))
-        encodeOrigin(site),
+        encodeOrigin(site.origin),
     ],
   },
   RedirectsToAnyPublicSite() => {'rule': 'toAnyPublicSite'},
@@ -272,16 +272,14 @@ RedirectsTo _redirectsTo(Object? json, String field) {
   if (sites.toSet().length != sites.length) {
     _refused('$field.to', 'names a site twice');
   }
-  // Unreachable: the list is non-empty and every site is https.
+  // Unreachable: the list is non-empty.
   return RedirectsTo.of(sites) ?? _refused('$field.to', 'not readable');
 }
 
 /// One site of a `to` rule, refused at [field] when it is not https.
-Origin _httpsSite(Object? json, String field) {
-  final site = _readAt(field, () => decodeOrigin(json, field));
-  if (!site.value.isScheme('https')) _refused(field, 'not https');
-  return site;
-}
+HttpsOrigin _httpsSite(Object? json, String field) =>
+    HttpsOrigin.of(_readAt(field, () => decodeOrigin(json, field))) ??
+    _refused(field, 'not https');
 
 // BodyToKeep
 

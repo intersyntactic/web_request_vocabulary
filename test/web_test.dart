@@ -5,6 +5,10 @@ import 'package:is_web_address_vocabulary/is_web_address_vocabulary.dart';
 import 'package:is_web_request_vocabulary/is_web_request_vocabulary.dart';
 import 'package:test/test.dart';
 
+/// [RedirectsTo.of] [sites], each an https site.
+RedirectsTo? _redirectsTo(List<Origin> sites) =>
+    RedirectsTo.of([for (final site in sites) HttpsOrigin.of(site)!]);
+
 void main() {
   final origin = Origin.parse('https://graph.example.com')!;
   final drive = AddressPrefix.of(origin, PathPrefix.parse('/v1.0/drives/d/')!);
@@ -239,7 +243,7 @@ void main() {
   group('RedirectsTo', () {
     // The measured shape of Graph's /content redirect (issue 10).
     final sharepoint = Origin.parse('https://tenant.sharepoint.example')!;
-    final rule = RedirectsTo.of([sharepoint])!;
+    final rule = _redirectsTo([sharepoint])!;
     const signed =
         'https://tenant.sharepoint.example/sites/team/_layouts/15/download.aspx'
         '?UniqueId=u&Translate=false&tempauth=SECRET&ApiVersion=2.0';
@@ -332,7 +336,7 @@ void main() {
 
     test('follows a hop that spells its site another way, fetching it at '
         'the host it was judged as', () {
-      final loopback = RedirectsTo.of([Origin.parse('https://127.0.0.1')!])!;
+      final loopback = _redirectsTo([Origin.parse('https://127.0.0.1')!])!;
       final follow = decide(
         loopback,
         Uri.parse('https://2130706433/x?tempauth=t'),
@@ -353,7 +357,7 @@ void main() {
       expect(
         GrantedRequest.under(
           ProposedRequest.get(sharepoint),
-          RedirectsTo.of([sharepoint])!,
+          _redirectsTo([sharepoint])!,
         ),
         isNull,
       );
@@ -366,18 +370,16 @@ void main() {
       );
     });
 
-    test('is only ever https, since its query is a credential', () {
+    test('is granted to a plain http request on a site it names as https', () {
       expect(
-        RedirectsTo.of([Origin.parse('http://tenant.sharepoint.example')!]),
-        isNull,
-      );
-      expect(
-        RedirectsTo.of([
-          sharepoint,
-          Origin.parse('http://tenant-my.sharepoint.example')!,
-        ]),
-        isNull,
-        reason: 'one http site among https ones',
+        GrantedRequest.under(
+          ProposedRequest.get(
+            Origin.parse('http://tenant.sharepoint.example')!,
+          ),
+          rule,
+        )?.redirects,
+        rule,
+        reason: 'http://tenant.sharepoint.example is another origin',
       );
     });
 
@@ -387,7 +389,7 @@ void main() {
 
     group('to several sites', () {
       final oneDrive = Origin.parse('https://tenant-my.sharepoint.example')!;
-      final both = RedirectsTo.of([sharepoint, oneDrive])!;
+      final both = _redirectsTo([sharepoint, oneDrive])!;
 
       for (final (what, hop, site) in [
         ('the team site', signed, sharepoint),
@@ -441,19 +443,19 @@ void main() {
       });
 
       test('holds two spellings of one site as one member', () {
-        final spelledTwice = RedirectsTo.of([
+        final spelledTwice = _redirectsTo([
           Origin.parse('https://127.0.0.1')!,
           Origin.parse('https://2130706433')!,
         ])!;
         expect(spelledTwice.sites, hasLength(1));
-        expect(spelledTwice, RedirectsTo.of([Origin.parse('https://127.1')!]));
+        expect(spelledTwice, _redirectsTo([Origin.parse('https://127.1')!]));
       });
 
       test('equals the same sites in any order', () {
-        final reversed = RedirectsTo.of([oneDrive, sharepoint])!;
+        final reversed = _redirectsTo([oneDrive, sharepoint])!;
         expect(reversed, both);
         expect(reversed.hashCode, both.hashCode);
-        expect(both, isNot(RedirectsTo.of([sharepoint])));
+        expect(both, isNot(_redirectsTo([sharepoint])));
       });
 
       test('is not granted when the request\'s own origin is in the set', () {
@@ -464,7 +466,10 @@ void main() {
       });
 
       test('cannot be changed through its sites', () {
-        expect(() => both.sites.add(origin), throwsUnsupportedError);
+        expect(
+          () => both.sites.add(HttpsOrigin.of(origin)!),
+          throwsUnsupportedError,
+        );
       });
     });
   });
@@ -778,7 +783,7 @@ void main() {
     final rules = <(RedirectRule, String)>[
       (RedirectsStayUnder(drive), 'https://graph.example.com/v1.0/drives/d/x'),
       (
-        RedirectsTo.of([sharepoint])!,
+        _redirectsTo([sharepoint])!,
         'https://tenant.sharepoint.example/x?tempauth=t',
       ),
       (const RedirectsToAnyPublicSite(), 'https://www.example.org/x?q=1'),

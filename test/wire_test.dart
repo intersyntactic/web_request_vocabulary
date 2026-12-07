@@ -803,8 +803,8 @@ void main() {
         'under': {'origin': 'https://a.example', 'pathPrefix': '/', signed: 1},
       }),
     };
-    // Parsed with SignIn.parse, not decodeSignIn, whose refusal repeats its
-    // input (https://github.com/intersyntactic/sign_in_vocabulary/issues/6).
+    // Parsed with SignIn.parse, not decodeSignIn, so the refusal says what
+    // was wrong rather than "not readable".
     test('a sign-in', () {
       expect(
         () => decodeProposedRequest(

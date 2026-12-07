@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.6.0
 
 Breaking, in the API and on the wire: a granted request carries a
 required `keeps` rule, so a 0.5 reader refuses one and a 0.6 reader
@@ -36,6 +36,9 @@ refuses one without it.
   for an empty list. Requires is_web_address_vocabulary ^0.2.1.
 - Requires is_sign_in_vocabulary ^0.1.4, whose `decodeSignIn` no longer
   repeats the value it refused in its message.
+- Requires is_outcome_vocabulary ^0.3.0 (on checked_json ^0.6.0). Only
+  the `Outcome` type is used here, as what a `CarriesOutWebRequests`
+  returns, so nothing else changes.
 - A reader refuses a `to` rule's empty list as `to: empty`, and a site
   that isn't https at its own position, as `to[i]: not https`, instead of
   one message naming both causes. It refuses the same input as before.

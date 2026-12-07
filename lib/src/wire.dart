@@ -149,24 +149,31 @@ ProposedRequest decodeProposedRequest(
 Object? encodeGrantedRequest(GrantedRequest request) => {
   ..._proposedMap(request.proposed),
   'redirects': encodeRedirectRule(request.redirects),
+  'keeps': encodeResponseBodyRule(request.keeps),
 };
 
 /// A granted request read back, as a driver's service receives it: the
-/// proposed fields and a required `redirects` rule, which, when it stays
-/// under a prefix, covers the request itself.
-GrantedRequest decodeGrantedRequest(Object? json, [String field = 'request']) =>
-    _readAt(field, () {
-      final map = _object(json, field, {..._proposedKeys, 'redirects'});
-      if (!map.containsKey('redirects')) {
-        _refused('$field.redirects', 'missing');
-      }
-      final redirects = decodeRedirectRule(
-        map['redirects'],
-        '$field.redirects',
-      );
-      return GrantedRequest.under(_proposedFrom(map, field), redirects) ??
-          _refused('$field.redirects', 'cannot be granted to this request');
-    });
+/// proposed fields, a required `redirects` rule, which, when it stays
+/// under a prefix, covers the request itself, and a required `keeps` rule,
+/// which keeps JSON fields only of a request that keeps text.
+GrantedRequest decodeGrantedRequest(
+  Object? json, [
+  String field = 'request',
+]) => _readAt(field, () {
+  final map = _object(json, field, {..._proposedKeys, 'redirects', 'keeps'});
+  if (!map.containsKey('redirects')) {
+    _refused('$field.redirects', 'missing');
+  }
+  if (!map.containsKey('keeps')) _refused('$field.keeps', 'missing');
+  final redirects = decodeRedirectRule(map['redirects'], '$field.redirects');
+  final keeps = decodeResponseBodyRule(map['keeps'], '$field.keeps');
+  final proposed = _proposedFrom(map, field);
+  if (keeps is KeepsJsonFields && proposed.keep != BodyToKeep.text) {
+    _refused('$field.keeps', 'keeps JSON fields of a body not kept as text');
+  }
+  return GrantedRequest.under(proposed, redirects, keeps: keeps) ??
+      _refused('$field.redirects', 'cannot be granted to this request');
+});
 
 ProposedRequest _proposedFrom(Map<String, Object?> map, String field) {
   final origin = _readAt(
@@ -292,34 +299,136 @@ BodyToKeep decodeBodyToKeep(Object? json, [String field = 'keep']) =>
           _refused(field, 'not a body to keep');
     });
 
+// ResponseBodyRule
+
+Object? encodeResponseBodyRule(ResponseBodyRule rule) => switch (rule) {
+  KeepsWholeBody() => {'rule': 'wholeBody'},
+  KeepsJsonFields(:final fields) => {
+    'rule': 'jsonFields',
+    'fields': _encodeFields(fields),
+  },
+};
+
+/// Each name to `true` for a [KeptScalar], or to its nested fields, in
+/// name order, so one rule has one encoding.
+Map<String, Object?> _encodeFields(JsonFieldsToKeep fields) => {
+  for (final MapEntry(key: name, value: kept) in fields.fields.entries)
+    name.value: switch (kept) {
+      KeptScalar() => true,
+      final JsonFieldsToKeep nested => _encodeFields(nested),
+    },
+};
+
+ResponseBodyRule decodeResponseBodyRule(
+  Object? json, [
+  String field = 'keeps',
+]) => _readAt(field, () {
+  final map = _object(json, field, const {'rule', 'fields'});
+  // wire-ok: this is the wire; decodeX pairs with encodeX above
+  return switch (map['rule']) {
+    'wholeBody' when map.length == 1 => const KeepsWholeBody(),
+    'jsonFields' => KeepsJsonFields(_fields(map['fields'], '$field.fields')),
+    'wholeBody' => _refused(field, 'carries a field its rule does not'),
+    _ => _refused('$field.rule', 'not "wholeBody" or "jsonFields"'),
+  };
+});
+
+/// A non-empty object of names, each holding `true` or nested fields. A
+/// refusal names [field], the whole tree, and never a name inside it.
+JsonFieldsToKeep _fields(Object? json, String field) {
+  final map = switch (json) {
+    final Map<String, Object?> map => map,
+    _ => _refused(field, 'not an object'),
+  };
+  return JsonFieldsToKeep.of({
+        for (final MapEntry(:key, :value) in map.entries)
+          KeptFieldName.parse(key) ??
+              _refused(
+                field,
+                'names a field that is empty or holds "@"',
+              ): switch (value) {
+            true => const KeptScalar(),
+            final Map<String, Object?> nested => _fields(nested, field),
+            _ => _refused(field, 'holds a value not true or an object'),
+          },
+      }) ??
+      _refused(field, 'empty');
+}
+
+// JsonPath
+
+/// Each key as a string and each list position as an int.
+Object? encodeJsonPath(JsonPath path) => [
+  for (final step in path.steps)
+    switch (step) {
+      JsonKey(:final name) => name,
+      JsonIndex(:final index) => index,
+    },
+];
+
+JsonPath decodeJsonPath(Object? json, [String field = 'path']) =>
+    _readAt(field, () {
+      final list = switch (json) {
+        final List<Object?> list => list,
+        _ => _refused(field, 'not a list'),
+      };
+      return JsonPath([
+        for (final (i, step) in list.indexed)
+          switch (step) {
+            final String name => JsonKey(name),
+            final int index =>
+              JsonIndex.of(index) ?? _refused('$field[$i]', 'negative'),
+            _ => _refused('$field[$i]', 'not a key or a position'),
+          },
+      ]);
+    });
+
 // ResponseBody
 
 Object? encodeResponseBody(ResponseBody body) => switch (body) {
   NoBody() => {'kind': 'none'},
   TextBody(:final text) => {'kind': 'text', 'text': text},
   BytesBody(:final bytes) => {'kind': 'bytes', 'base64': base64Encode(bytes)},
+  BodyNotJson() => {'kind': 'notJson'},
+  BodyDoesNotFitFields(:final at) => {
+    'kind': 'doesNotFitFields',
+    'at': encodeJsonPath(at),
+  },
 };
 
 ResponseBody decodeResponseBody(Object? json, [String field = 'body']) =>
     _readAt(field, () => _responseBody(json, field));
 
 ResponseBody _responseBody(Object? json, String field) {
-  final map = _object(json, field, const {'kind', 'text', 'base64'});
+  final map = _object(json, field, const {'kind', 'text', 'base64', 'at'});
   // wire-ok: this is the wire; decodeX pairs with encodeX above
   return switch (map['kind']) {
     'none' when map.length == 1 => const NoBody(),
-    'text' when !map.containsKey('base64') => TextBody(
+    'text' when _onlyBeside(map, 'text') => TextBody(
       _string(map['text'], '$field.text'),
     ),
-    'bytes' when !map.containsKey('text') => BytesBody(
+    'bytes' when _onlyBeside(map, 'base64') => BytesBody(
       _base64(map['base64'], '$field.base64'),
+    ),
+    'notJson' when map.length == 1 => const BodyNotJson(),
+    'doesNotFitFields' when _onlyBeside(map, 'at') => BodyDoesNotFitFields(
+      decodeJsonPath(map['at'], '$field.at'),
     ),
     'none' ||
     'text' ||
-    'bytes' => _refused(field, 'carries a field its kind does not'),
-    _ => _refused('$field.kind', 'not "none", "text" or "bytes"'),
+    'bytes' ||
+    'notJson' ||
+    'doesNotFitFields' => _refused(field, 'carries a field its kind does not'),
+    _ => _refused(
+      '$field.kind',
+      'not "none", "text", "bytes", "notJson" or "doesNotFitFields"',
+    ),
   };
 }
+
+/// Whether [map] holds no key but `kind` and [key], which may be missing.
+bool _onlyBeside(Map<String, Object?> map, String key) =>
+    map.keys.every((k) => k == 'kind' || k == key);
 
 // WebResponse
 

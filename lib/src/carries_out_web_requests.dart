@@ -18,6 +18,11 @@ import 'web.dart';
 /// is [StoppedPartway], since every byte kept is recorded. Both are
 /// partway, not [NothingRan]: the request was already sent.
 ///
+/// Under [KeepsJsonFields], a 2xx body's bytes, within that same size,
+/// go to [KeepsJsonFields.keepFrom], and its result is the body: a
+/// [TextBody] of only the named fields, or a [BodyNotKept]. The body as
+/// sent is never kept, logged or decoded loosely instead.
+///
 /// It follows a redirect only when [GrantedRequest.decide], given the count
 /// it has followed, returns a [FollowRedirect]. It fetches the hop's
 /// [FollowRedirect.fetch], with the sign-in only when

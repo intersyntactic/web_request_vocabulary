@@ -10,6 +10,12 @@ import 'package:test/test.dart';
 RedirectsTo? _redirectsTo(List<Origin> sites) =>
     RedirectsTo.of([for (final site in sites) HttpsOrigin.of(site)!]);
 
+/// [GrantedRequest.under] [redirects], keeping the whole body.
+GrantedRequest? _keepingWholeBody(
+  ProposedRequest proposed,
+  RedirectRule redirects,
+) => GrantedRequest.under(proposed, redirects, keeps: const KeepsWholeBody());
+
 /// [json] read through a real JSON text, as it crosses a socket.
 Object? _overTheWire(Object? json) => jsonDecode(jsonEncode(json));
 
@@ -215,7 +221,7 @@ void main() {
       ])!,
     ]) {
       test('round-trips with ${rule.runtimeType}', () {
-        final granted = GrantedRequest.under(proposed, rule)!;
+        final granted = _keepingWholeBody(proposed, rule)!;
         final decoded = decodeGrantedRequest(
           _overTheWire(encodeGrantedRequest(granted)),
         );
@@ -233,10 +239,7 @@ void main() {
     });
 
     test('refuses a 0.1 grantedPathPrefix', () {
-      final granted = GrantedRequest.under(
-        proposed,
-        const FollowsNoRedirect(),
-      )!;
+      final granted = _keepingWholeBody(proposed, const FollowsNoRedirect())!;
       expect(
         () => decodeGrantedRequest(
           _with(encodeGrantedRequest(granted), {'grantedPathPrefix': '/'}),
@@ -246,10 +249,7 @@ void main() {
     });
 
     test('refuses a rule that does not cover the request it grants', () {
-      final granted = GrantedRequest.under(
-        proposed,
-        const FollowsNoRedirect(),
-      )!;
+      final granted = _keepingWholeBody(proposed, const FollowsNoRedirect())!;
       expect(
         () => decodeGrantedRequest(
           _with(encodeGrantedRequest(granted), {
@@ -265,10 +265,7 @@ void main() {
     });
 
     test('refuses a rule that redirects to the request\'s own origin', () {
-      final granted = GrantedRequest.under(
-        proposed,
-        const FollowsNoRedirect(),
-      )!;
+      final granted = _keepingWholeBody(proposed, const FollowsNoRedirect())!;
       expect(
         () => decodeGrantedRequest(
           _with(encodeGrantedRequest(granted), {
@@ -298,10 +295,7 @@ void main() {
 
     test('refuses a granted request whose "toAnyPublicSite" rule is paired '
         'with a sign-in', () {
-      final granted = GrantedRequest.under(
-        proposed,
-        const FollowsNoRedirect(),
-      )!;
+      final granted = _keepingWholeBody(proposed, const FollowsNoRedirect())!;
       expect(proposed.signIn, isNotNull, reason: 'the fixture signs in');
       expect(
         () => decodeGrantedRequest(
@@ -744,7 +738,7 @@ void main() {
     const secret = 'SECRET';
     const signed = 'https://a.example/download?sig=$secret';
     final granted = encodeGrantedRequest(
-      GrantedRequest.under(proposed, const FollowsNoRedirect())!,
+      _keepingWholeBody(proposed, const FollowsNoRedirect())!,
     );
     // Each refused value carries the secret, as a value or as a key.
     final refusals = <String, void Function()>{

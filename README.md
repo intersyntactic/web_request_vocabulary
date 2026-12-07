@@ -22,8 +22,17 @@ A web request, from proposal to response.
   named no web address. A hop that carries
   the sign-in is bounded by the sign-in's own origins and paths too, which
   the driver holds with the secret.
+- A `GrantedRequest` also carries the grant's `ResponseBodyRule`:
+  `KeepsWholeBody`, or `KeepsJsonFields`, an allowlist of a JSON body's
+  fields (`JsonFieldsToKeep`) for a request that keeps text. Every field it
+  doesn't name is dropped, and no name holding `@` can be built, so a JSON
+  annotation such as Microsoft Graph's pre-signed
+  `@microsoft.graph.downloadUrl` never comes back. The driver gives the
+  body to `KeepsJsonFields.keepFrom`, which returns the kept fields or a
+  `BodyNotKept` saying why not.
 - `WebResponse` is the site's answer: a `SuccessfulResponse` (2xx, what the
-  destination created, the body as `BodyToKeep` asked), a
+  destination created, the body as `BodyToKeep` asked and the grant's
+  `ResponseBodyRule` let through), a
   `RedirectNotFollowedResponse` (a 3xx, and the driver's reason), or an
   `UnsuccessfulResponse` (1xx, 4xx or 5xx, and why in the site's words),
   with the site of every redirect followed, and never its path or query.

@@ -9,6 +9,12 @@ import 'package:test/test.dart';
 RedirectsTo? _redirectsTo(List<Origin> sites) =>
     RedirectsTo.of([for (final site in sites) HttpsOrigin.of(site)!]);
 
+/// [GrantedRequest.under] [redirects], keeping the whole body.
+GrantedRequest? _keepingWholeBody(
+  ProposedRequest proposed,
+  RedirectRule redirects,
+) => GrantedRequest.under(proposed, redirects, keeps: const KeepsWholeBody());
+
 void main() {
   final origin = Origin.parse('https://graph.example.com')!;
   final drive = AddressPrefix.of(origin, PathPrefix.parse('/v1.0/drives/d/')!);
@@ -30,7 +36,7 @@ void main() {
         path: path,
       ),
     };
-    return GrantedRequest.under(
+    return _keepingWholeBody(
       proposed,
       rule,
     )!.decide(hop, alreadyFollowed: alreadyFollowed);
@@ -87,14 +93,14 @@ void main() {
     );
 
     test('grants with no redirect, whatever the path', () {
-      final granted = GrantedRequest.under(inDrive, const FollowsNoRedirect());
+      final granted = _keepingWholeBody(inDrive, const FollowsNoRedirect());
       expect(granted?.proposed, same(inDrive));
       expect(granted?.redirects, const FollowsNoRedirect());
     });
 
     test('grants a rule that covers the request', () {
       expect(
-        GrantedRequest.under(inDrive, RedirectsStayUnder(drive))?.redirects,
+        _keepingWholeBody(inDrive, RedirectsStayUnder(drive))?.redirects,
         RedirectsStayUnder(drive),
       );
     });
@@ -104,10 +110,7 @@ void main() {
         origin,
         path: WebPath.parse('/v1.0/drives/x/a')!,
       );
-      expect(
-        GrantedRequest.under(elsewhere, RedirectsStayUnder(drive)),
-        isNull,
-      );
+      expect(_keepingWholeBody(elsewhere, RedirectsStayUnder(drive)), isNull);
     });
 
     test('is null for a rule on another origin', () {
@@ -115,7 +118,7 @@ void main() {
         Origin.parse('https://other.example.com')!,
         path: inDrive.path,
       );
-      expect(GrantedRequest.under(other, RedirectsStayUnder(drive)), isNull);
+      expect(_keepingWholeBody(other, RedirectsStayUnder(drive)), isNull);
     });
   });
 
@@ -355,7 +358,7 @@ void main() {
 
     test('is not granted to the request\'s own origin', () {
       expect(
-        GrantedRequest.under(
+        _keepingWholeBody(
           ProposedRequest.get(sharepoint),
           _redirectsTo([sharepoint])!,
         ),
@@ -365,14 +368,14 @@ void main() {
 
     test('is granted from another origin', () {
       expect(
-        GrantedRequest.under(ProposedRequest.get(origin), rule)?.redirects,
+        _keepingWholeBody(ProposedRequest.get(origin), rule)?.redirects,
         rule,
       );
     });
 
     test('is granted to a plain http request on a site it names as https', () {
       expect(
-        GrantedRequest.under(
+        _keepingWholeBody(
           ProposedRequest.get(
             Origin.parse('http://tenant.sharepoint.example')!,
           ),
@@ -459,10 +462,7 @@ void main() {
       });
 
       test('is not granted when the request\'s own origin is in the set', () {
-        expect(
-          GrantedRequest.under(ProposedRequest.get(oneDrive), both),
-          isNull,
-        );
+        expect(_keepingWholeBody(ProposedRequest.get(oneDrive), both), isNull);
       });
 
       test('cannot be changed through its sites', () {
@@ -507,7 +507,7 @@ void main() {
     ]) {
       test('${rule.runtimeType}: $hop is fetched as $fetched', () {
         final from = Origin.parse(site)!;
-        final granted = GrantedRequest.under(
+        final granted = _keepingWholeBody(
           ProposedRequest.get(from, path: WebPath.parse('/d/x')!),
           rule,
         )!;
@@ -584,7 +584,7 @@ void main() {
 
     test('is never granted to a request with a sign-in', () {
       expect(
-        GrantedRequest.under(
+        _keepingWholeBody(
           ProposedRequest.get(origin, signIn: SignIn.parse('graph')),
           rule,
         ),
@@ -594,7 +594,7 @@ void main() {
 
     test('is granted to a request with no sign-in', () {
       expect(
-        GrantedRequest.under(ProposedRequest.get(origin), rule)?.redirects,
+        _keepingWholeBody(ProposedRequest.get(origin), rule)?.redirects,
         rule,
       );
     });

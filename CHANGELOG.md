@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.6.0
 
 Breaking, in the API and on the wire: a granted request carries a
 required `keeps` rule, so a 0.5 reader refuses one and a 0.6 reader

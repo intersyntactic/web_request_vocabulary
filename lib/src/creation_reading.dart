@@ -60,12 +60,42 @@ final class OkField {
 /// "otherwise, nothing was created", so a wrong rule can call a named 4xx or
 /// an explicit `false` not created, and can never call a 5xx, a dropped
 /// connection or an unreadable body not created.
+///
+/// A grant for these requests keeps [keeps], derived from the rule's own
+/// paths, so the body the rule reads always holds every field it reads.
 final class CreationReadingRule {
-  CreationReadingRule({
-    required Iterable<RefusingStatus> refusingStatuses,
+  CreationReadingRule._(
+    Iterable<RefusingStatus> refusingStatuses,
     this.okField,
-    required this.createdAt,
-  }) : refusingStatuses = Set.unmodifiable(refusingStatuses);
+    this.createdAt,
+    JsonFieldsToKeep fields,
+  ) : refusingStatuses = Set.unmodifiable(refusingStatuses),
+      keeps = KeepsJsonFields(fields);
+
+  /// A rule refusing on [refusingStatuses] and [okField] and reading the id
+  /// at [createdAt], or null when its paths can't all be kept by one
+  /// [JsonFieldsToKeep]: a path that is empty, ends in a list position or
+  /// holds two positions in a row, or whose keys begin another path's keys
+  /// (one field can't be kept both as a value and as an object).
+  static CreationReadingRule? of({
+    required Iterable<RefusingStatus> refusingStatuses,
+    OkField? okField,
+    required JsonPath createdAt,
+  }) =>
+      switch (_fieldsReading([createdAt, ?okField?.okAt, ?okField?.reasonAt])) {
+        final fields? => CreationReadingRule._(
+          refusingStatuses,
+          okField,
+          createdAt,
+          fields,
+        ),
+        null => null,
+      };
+
+  /// What a grant for these requests keeps of a 2xx body: exactly the
+  /// fields at [createdAt], and at [okField]'s paths when there is one. A
+  /// position in a path keeps that field in every item of the list.
+  final KeepsJsonFields keeps;
 
   /// The 4xx statuses that mean the site refused and created nothing.
   final Set<RefusingStatus> refusingStatuses;
@@ -78,21 +108,20 @@ final class CreationReadingRule {
   /// or a whole number, read as its digits.
   final JsonPath createdAt;
 
-  /// The most characters of a site's reason an outcome carries.
+  /// The most characters of a site's reason an outcome carries, before the
+  /// `…` that marks where it was cut.
   static const reasonLength = 200;
 
   /// What became of the requests [sent], in the order they were sent: each
   /// one's outcome from a [CarriesOutWebRequests].
   ///
-  /// [Ran] with every created id when each request created something. When
-  /// one did not, it is the last: [NothingRan] when it was a named refusal
-  /// (or a request the driver never sent) and nothing before it created
-  /// anything, and otherwise [StoppedPartway], its `done` the ids created
-  /// before it. So a first message posted and a second refused leaves the
-  /// first one's id, and the reply is never read as unposted. Requests sent
-  /// after one that created nothing make `done` unknown (null), since this
-  /// fold reads them as a mistake, not as a record. No request sent is
-  /// [NothingRan].
+  /// [Ran] with every created id when each request created something.
+  /// [NothingRan] when none did and each was a named refusal or a request
+  /// the driver never sent. Otherwise [StoppedPartway]: its `done` is every
+  /// id read, in order, and its `why` names each request that created
+  /// nothing. So a first message posted and a second refused leaves the
+  /// first one's id, and the reply is never read as unposted. No request
+  /// sent is [NothingRan].
   ///
   /// A response that came after a redirect is never read: its body is
   /// another site's, not the one this rule describes. The outcome carries
@@ -100,6 +129,8 @@ final class CreationReadingRule {
   Outcome<List<CreatedId>> outcomeOf(List<Outcome<WebResponse>> sent) {
     if (sent.isEmpty) return const NothingRan('no request was sent');
     final created = <CreatedId>[];
+    final notCreated = <String>[];
+    var anyUnknown = false;
     for (final (i, outcome) in sent.indexed) {
       final step = sent.length == 1 ? '' : 'request ${i + 1}: ';
       final read = switch (outcome) {
@@ -107,28 +138,20 @@ final class CreationReadingRule {
         NothingRan(:final why) => _Refused(why),
         StoppedPartway(:final why) => _Unknown(why),
       };
-      final String why;
       switch (read) {
         case _Created(:final id):
           created.add(id);
-          continue;
-        case _Refused(why: final reason):
-          if (i == sent.length - 1 && created.isEmpty) {
-            return NothingRan('$step$reason');
-          }
-          why = '$step$reason';
-        case _Unknown(why: final reason):
-          why = '$step$reason';
+        case _Refused(:final why):
+          notCreated.add('$step$why');
+        case _Unknown(:final why):
+          notCreated.add('$step$why');
+          anyUnknown = true;
       }
-      if (i != sent.length - 1) {
-        return StoppedPartway(
-          why: '$why, and ${sent.length - 1 - i} sent after it',
-          done: null,
-        );
-      }
-      return StoppedPartway(why: why, done: List.unmodifiable(created));
     }
-    return Ran(List.unmodifiable(created));
+    if (notCreated.isEmpty) return Ran(List.unmodifiable(created));
+    final why = notCreated.join('; ');
+    if (created.isEmpty && !anyUnknown) return NothingRan(why);
+    return StoppedPartway(why: why, done: List.unmodifiable(created));
   }
 
   _Reading _read(WebResponse response) {
@@ -166,12 +189,18 @@ final class CreationReadingRule {
     } on FormatException {
       return _Unknown('$status with a body that is not JSON');
     }
+    final id = _idIn(body);
     if (okField case final okField?) {
       final ok = _at(body, okField.okAt);
       if (ok is! JsonBoolean) {
         return _Unknown('$status with no true or false at ${okField.okAt}');
       }
       if (!ok.asBoolean()) {
+        // A refusal that names an id contradicts itself; it may have
+        // created what it names.
+        if (id != null) {
+          return _Unknown('$status, ${okField.okAt} false beside an id');
+        }
         final reason = switch (okField.reasonAt) {
           final at? => _text(_at(body, at)),
           null => null,
@@ -183,18 +212,22 @@ final class CreationReadingRule {
         );
       }
     }
+    return switch (id) {
+      final id? => _Created(id),
+      null => _Unknown('$status with no id at $createdAt'),
+    };
+  }
+
+  /// The id at [createdAt] in [body], or null when there is none.
+  CreatedId? _idIn(JsonValue body) {
     final at = _at(body, createdAt);
-    final id = switch (_text(at)) {
+    return switch (_text(at)) {
       final text? => CreatedId.parse(text),
       null when at is JsonNumber => switch (wholeNumber(at.toJson())) {
         final whole? => CreatedId.parse('$whole'),
         null => null,
       },
       null => null,
-    };
-    return switch (id) {
-      final id? => _Created(id),
-      null => _Unknown('$status with no id at $createdAt'),
     };
   }
 
@@ -217,26 +250,32 @@ final class CreationReadingRule {
   /// The rule [json] holds, as [toJson] writes it. A [JsonFieldException]
   /// naming the field by its path when a field is missing, of the wrong
   /// kind or not one of these, a status is not 400 to 499 or is listed
-  /// twice, or a path step is not a key (non-empty, no `@`) or a position
-  /// (not negative). It names fields, never what they held.
+  /// twice, a path step is not a key (non-empty, no `@`) or a position
+  /// (not negative), or the paths are ones [of] refuses. It names fields,
+  /// never what they held.
   factory CreationReadingRule.fromJson(JsonValue json) =>
       json.asObject().strictly(
-        (r) => CreationReadingRule(
-          refusingStatuses: _statusesFrom(r.value('refusingStatuses')),
-          okField: switch (r.valueOrNull('ok')) {
-            final ok? => ok.asObject().strictly(
-              (ok) => OkField(
-                _pathFrom(ok.value('at')),
-                reasonAt: switch (ok.valueOrNull('reasonAt')) {
-                  final at? => _pathFrom(at),
-                  null => null,
-                },
-              ),
-            ),
-            null => null,
-          },
-          createdAt: _pathFrom(r.value('createdAt')),
-        ),
+        (r) =>
+            CreationReadingRule.of(
+              refusingStatuses: _statusesFrom(r.value('refusingStatuses')),
+              okField: switch (r.valueOrNull('ok')) {
+                final ok? => ok.asObject().strictly(
+                  (ok) => OkField(
+                    _pathFrom(ok.value('at')),
+                    reasonAt: switch (ok.valueOrNull('reasonAt')) {
+                      final at? => _pathFrom(at),
+                      null => null,
+                    },
+                  ),
+                ),
+                null => null,
+              },
+              createdAt: _pathFrom(r.value('createdAt')),
+            ) ??
+            (throw JsonFieldException.at(
+              r.path,
+              'paths one set of kept JSON fields can hold',
+            )),
       );
 
   @override
@@ -303,10 +342,77 @@ JsonValue? _at(JsonValue json, JsonPath path) {
 String? _text(JsonValue? json) =>
     json is JsonString && json.asString().isNotEmpty ? json.asString() : null;
 
-String _clipped(String reason) =>
-    reason.length <= CreationReadingRule.reasonLength
-    ? reason
-    : '${reason.substring(0, CreationReadingRule.reasonLength)}…';
+/// [reason], cut to [CreationReadingRule.reasonLength] code units and
+/// marked `…` when longer, never between the two halves of a surrogate
+/// pair.
+String _clipped(String reason) {
+  if (reason.length <= CreationReadingRule.reasonLength) return reason;
+  var end = CreationReadingRule.reasonLength;
+  final last = reason.codeUnitAt(end - 1);
+  if (last >= 0xd800 && last <= 0xdbff) end--;
+  return '${reason.substring(0, end)}…';
+}
+
+/// One set of kept fields holding every field [paths] reach, a position
+/// keeping that field in every item of its list; or null when a path is
+/// empty, ends in a position, holds two positions in a row, or its keys
+/// begin another path's keys.
+JsonFieldsToKeep? _fieldsReading(List<JsonPath> paths) {
+  final top = _KeptFieldTree();
+  for (final path in paths) {
+    if (path.steps.isEmpty || path.steps.last is! JsonKey) return null;
+    final keys = <JsonFieldName>[];
+    JsonPathStep? previous;
+    for (final step in path.steps) {
+      switch (step) {
+        case JsonKey(:final name):
+          keys.add(name);
+        case JsonIndex():
+          // A list of lists can't be kept: each item of a kept list must
+          // be an object.
+          if (previous is JsonIndex) return null;
+      }
+      previous = step;
+    }
+    if (!top.add(keys)) return null;
+  }
+  return top.fields();
+}
+
+/// The fields a [CreationReadingRule] reads, by their keys alone.
+final class _KeptFieldTree {
+  final _below = <JsonFieldName, _KeptFieldTree>{};
+
+  /// Whether this field is read as a value, not as an object of fields.
+  var _isValue = false;
+
+  /// Adds the field [keys] reach as a value; false when that field, or one
+  /// on the way to it, is already read the other way.
+  bool add(List<JsonFieldName> keys) {
+    var tree = this;
+    for (final key in keys) {
+      if (tree._isValue) return false;
+      tree = tree._below.putIfAbsent(key, _KeptFieldTree.new);
+    }
+    if (tree._below.isNotEmpty) return false;
+    tree._isValue = true;
+    return true;
+  }
+
+  JsonFieldsToKeep? fields() {
+    final kept = <JsonFieldName, KeptJsonValue>{};
+    for (final MapEntry(key: name, value: tree) in _below.entries) {
+      if (tree._isValue) {
+        kept[name] = const KeptScalar();
+        continue;
+      }
+      final nested = tree.fields();
+      if (nested == null) return null;
+      kept[name] = nested;
+    }
+    return JsonFieldsToKeep.of(kept);
+  }
+}
 
 Set<RefusingStatus> _statusesFrom(JsonValue json) {
   final statuses = <RefusingStatus>{};

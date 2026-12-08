@@ -17,14 +17,27 @@ JsonPath _path(List<Object> steps) => JsonPath([
 
 RefusingStatus _refusing(int code) => RefusingStatus.parse(code)!;
 
+/// [CreationReadingRule.of], for paths a test knows it accepts.
+CreationReadingRule _rule({
+  required Iterable<RefusingStatus> refusingStatuses,
+  OkField? okField,
+  required JsonPath createdAt,
+}) =>
+    CreationReadingRule.of(
+      refusingStatuses: refusingStatuses,
+      okField: okField,
+      createdAt: createdAt,
+    ) ??
+    fail('refused: $createdAt');
+
 /// Teams: every 4xx a refusal, the id at `id`.
-final _teams = CreationReadingRule(
+final _teams = _rule(
   refusingStatuses: [for (var code = 400; code < 500; code++) _refusing(code)],
   createdAt: _path(['id']),
 );
 
 /// Slack: only 429 a refusal, `ok` and `error` in a 2xx, the id at `ts`.
-final _slack = CreationReadingRule(
+final _slack = _rule(
   refusingStatuses: [_refusing(429)],
   okField: OkField(_path(['ok']), reasonAt: _path(['error'])),
   createdAt: _path(['ts']),
@@ -83,7 +96,7 @@ void main() {
     });
 
     test('reads an id down a path through a list', () {
-      final rule = CreationReadingRule(
+      final rule = _rule(
         refusingStatuses: const [],
         createdAt: _path(['messages', 0, 'id']),
       );
@@ -292,16 +305,151 @@ void main() {
         expect(_ids(outcome), ['a']);
       });
 
-      test('a request sent after one that created nothing: done unknown', () {
-        final outcome = _teams.outcomeOf([_failed(403), _ok('{"id": "b"}')]);
+      test('ids after a request that created nothing are kept too', () {
+        final outcome = _teams.outcomeOf([
+          _ok('{"id": "a"}'),
+          _failed(503),
+          _ok('{"id": "c"}'),
+        ]);
         expect(outcome, isA<StoppedPartway<List<CreatedId>>>());
-        expect(_ids(outcome), isNull);
+        expect(_ids(outcome), ['a', 'c']);
       });
 
-      test('says which request stopped it', () {
+      test('refused, then posted: StoppedPartway with the later id', () {
+        final outcome = _teams.outcomeOf([_failed(403), _ok('{"id": "b"}')]);
+        expect(outcome, isA<StoppedPartway<List<CreatedId>>>());
+        expect(_ids(outcome), ['b']);
+      });
+
+      test('every request a named refusal: NothingRan', () {
+        expect(
+          _teams.outcomeOf([_failed(403), _failed(404)]),
+          isA<NothingRan>(),
+        );
+      });
+
+      test('refused and timed out, nothing created: StoppedPartway', () {
+        final outcome = _teams.outcomeOf([_failed(403), _timedOut]);
+        expect(outcome, isA<StoppedPartway<List<CreatedId>>>());
+        expect(_ids(outcome), isEmpty);
+      });
+
+      test('says which requests created nothing', () {
         final outcome = _teams.outcomeOf([_ok('{"id": "a"}'), _failed(503)]);
         expect((outcome as StoppedPartway).why, startsWith('request 2: 503'));
       });
+    });
+
+    test('ok false beside an id: StoppedPartway, never NothingRan', () {
+      expect(
+        _slack.outcomeOf([_ok('{"ok": false, "ts": "1.2"}')]),
+        isA<StoppedPartway<List<CreatedId>>>(),
+      );
+    });
+
+    test('a clipped reason never ends in half a surrogate pair', () {
+      final outcome = _slack.outcomeOf([
+        _ok(
+          jsonEncode({
+            'ok': false,
+            'error': '${'x' * (CreationReadingRule.reasonLength - 1)}😀 more',
+          }),
+        ),
+      ]);
+      final why = (outcome as NothingRan).why;
+      final last = why.codeUnitAt(why.length - 2);
+      expect(last >= 0xd800 && last <= 0xdbff, isFalse);
+      expect(why, endsWith('x…'));
+    });
+  });
+
+  group('keeps', () {
+    /// [body] as the driver hands it on under [rule]'s own keep.
+    Outcome<WebResponse> keptBy(CreationReadingRule rule, String body) =>
+        switch (rule.keeps.keepFrom(utf8.encode(body))) {
+          final TextBody kept => _ok(kept.text),
+          final other => fail('not kept: $other'),
+        };
+
+    test('holds every field the rule reads, and only those', () {
+      final kept = _slack.keeps.keepFrom(
+        utf8.encode(
+          '{"ok": false, "error": "no", "ts": null, "token": "secret", '
+          '"big": 123456789012345678901234567890}',
+        ),
+      );
+      expect(jsonDecode((kept as TextBody).text), {
+        'error': 'no',
+        'ok': false,
+        'ts': null,
+      });
+    });
+
+    test('reads under the derived keep as under the whole body', () {
+      final cases = [
+        (_teams, '{"id": "a", "extra": {"deep": [1, 2]}}', ['a']),
+        (
+          _slack,
+          '{"ok": true, "ts": "1.2", "message": {"text": "hi"}}',
+          ['1.2'],
+        ),
+        (
+          _rule(
+            refusingStatuses: const [],
+            createdAt: _path(['messages', 0, 'id']),
+          ),
+          '{"messages": [{"id": "m1", "x": 1}, {"id": "m2"}]}',
+          ['m1'],
+        ),
+        (
+          _rule(refusingStatuses: const [], createdAt: _path([0, 'id'])),
+          '[{"id": 7, "y": true}]',
+          ['7'],
+        ),
+      ];
+      for (final (rule, body, ids) in cases) {
+        expect(_ids(rule.outcomeOf([keptBy(rule, body)])), ids, reason: body);
+        expect(_ids(rule.outcomeOf([_ok(body)])), ids, reason: body);
+      }
+    });
+
+    test('a refusal reads the same under the derived keep', () {
+      final outcome = _slack.outcomeOf([
+        keptBy(_slack, '{"ok": false, "error": "rate_limited", "x": 1}'),
+      ]);
+      expect((outcome as NothingRan).why, contains('rate_limited'));
+    });
+
+    test('of refuses paths no one set of kept fields can hold', () {
+      final refused = <(JsonPath, OkField?)>[
+        (JsonPath.top, null),
+        (_path(['ids', 0]), null),
+        (_path(['a', 0, 0, 'b']), null),
+        (_path(['a', 'b']), OkField(_path(['a']))),
+        (_path(['a']), OkField(_path(['ok']), reasonAt: _path(['a', 'b']))),
+      ];
+      for (final (createdAt, okField) in refused) {
+        expect(
+          CreationReadingRule.of(
+            refusingStatuses: const [],
+            okField: okField,
+            createdAt: createdAt,
+          ),
+          isNull,
+          reason: '$createdAt $okField',
+        );
+      }
+    });
+
+    test('of accepts one field read twice, and positions on the way', () {
+      expect(
+        CreationReadingRule.of(
+          refusingStatuses: const [],
+          okField: OkField(_path(['r', 'ok']), reasonAt: _path(['r', 'ok'])),
+          createdAt: _path(['r', 0, 'id']),
+        ),
+        isNotNull,
+      );
     });
   });
 
@@ -315,7 +463,7 @@ void main() {
       for (final rule in [
         _teams,
         _slack,
-        CreationReadingRule(
+        _rule(
           refusingStatuses: [_refusing(429)],
           okField: OkField(_path(['ok'])),
           createdAt: _path(['messages', 0, 'id']),
@@ -326,7 +474,7 @@ void main() {
     });
 
     test('writes statuses sorted, and paths as keys and positions', () {
-      final rule = CreationReadingRule(
+      final rule = _rule(
         refusingStatuses: [_refusing(429), _refusing(400)],
         okField: OkField(_path(['ok']), reasonAt: _path(['error'])),
         createdAt: _path(['messages', 0, 'id']),
@@ -363,7 +511,11 @@ void main() {
         '{"refusingStatuses": [], "createdAt": "id"}': 'createdAt',
         '{"refusingStatuses": []}': 'createdAt',
         '{"createdAt": ["id"]}': 'refusingStatuses',
-        '{"refusingStatuses": [], "createdAt": [], "ok": {}}': 'ok.at',
+        '{"refusingStatuses": [], "createdAt": ["id"], "ok": {}}': 'ok.at',
+        '{"refusingStatuses": [], "createdAt": []}': 'kept JSON fields',
+        '{"refusingStatuses": [], "createdAt": ["a", "b"], '
+                '"ok": {"at": ["a"]}}':
+            'kept JSON fields',
       };
       for (final MapEntry(key: text, value: field) in refusals.entries) {
         expect(refusal(text), contains(field), reason: text);
@@ -372,12 +524,12 @@ void main() {
 
     test('refuses a field it does not have, without naming it', () {
       final message = refusal(
-        '{"refusingStatuses": [], "createdAt": [], "secretKey": 1}',
+        '{"refusingStatuses": [], "createdAt": ["id"], "secretKey": 1}',
       );
       expect(message, isNot(contains('secretKey')));
       expect(
         refusal(
-          '{"refusingStatuses": [], "createdAt": [], '
+          '{"refusingStatuses": [], "createdAt": ["id"], '
           '"ok": {"at": [], "secretKey": 1}}',
         ),
         isNot(contains('secretKey')),

@@ -5,17 +5,21 @@
 Adds a rule a grant carries for reading what requests that create
 something created. Nothing existing changes in the API or on the wire.
 
-- `CreationReadingRule(refusingStatuses:, okField:, createdAt:)` and its
+- `CreationReadingRule.of(refusingStatuses:, okField:, createdAt:)` and its
   `outcomeOf(List<Outcome<WebResponse>>)`, which folds the outcomes of
   requests sent in order into one `Outcome<List<CreatedId>>`. `Ran` when
-  every request created an id. A refusal the rule names (a status in
-  `refusingStatuses`, or a 2xx whose `OkField` holds `false`) or a request
-  the driver never sent is `NothingRan` only when nothing before it created
-  anything; after something was created it is `StoppedPartway` with those
-  ids as `done`. Anything else (a 5xx, a timeout, a 4xx it doesn't name, a
-  body that isn't JSON, a missing id, an `ok` that isn't a boolean, a
-  response after a redirect) is `StoppedPartway`. Requests sent after one
-  that created nothing make `done` unknown.
+  every request created an id. `NothingRan` only when none did and each was
+  a refusal the rule names (a status in `refusingStatuses`, or a 2xx whose
+  `OkField` holds `false` and names no id) or a request the driver never
+  sent. Otherwise `StoppedPartway`, its `done` every id read and its `why`
+  each request that created nothing: a 5xx, a timeout, a 4xx it doesn't
+  name, a body that isn't JSON, a missing id, an `ok` that isn't a boolean,
+  or a response after a redirect.
+- `CreationReadingRule.keeps` is the `KeepsJsonFields` a grant for these
+  requests keeps, derived from the rule's own paths, so the body read
+  always holds every field the rule reads. `of` is null for paths one set
+  of kept fields can't hold: empty, ending in a list position, two
+  positions in a row, or one path's keys beginning another's.
 - `RefusingStatus.parse` accepts only 400 to 499, so no rule can call a
   5xx a refusal.
 - `OkField(okAt, reasonAt:)`: where a 2xx body says it refused, and where

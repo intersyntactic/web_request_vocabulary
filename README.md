@@ -43,10 +43,12 @@ A web request, from proposal to response.
   `Outcome<List<CreatedId>>` (`outcomeOf`). A grant carries it as data:
   which 4xx statuses are a refusal (`RefusingStatus`, never a 5xx), an
   optional `OkField` for a site that refuses with a 2xx and `"ok": false`,
-  and the `JsonPath` to the created id. Only a refusal it names, before
-  anything was created, is `NothingRan`; anything else that created nothing
-  readable is `StoppedPartway`, with the ids created before it. Its JSON is
-  `toJson` / `fromJson`, read strictly with checked_json.
+  and the `JsonPath` to the created id. Only refusals it names, with
+  nothing created, are `NothingRan`; anything else that created nothing
+  readable is `StoppedPartway`, with every id that was read. Its `keeps` is
+  the `KeepsJsonFields` its grant keeps, derived from its own paths, so the
+  two can't disagree. Its JSON is `toJson` / `fromJson`, read strictly with
+  checked_json.
 
 `encodeX` / `decodeX` carry the others as JSON. A decode throws a
 `FormatException` naming the field, and refuses any key it doesn't expect,

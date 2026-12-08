@@ -55,8 +55,9 @@ final class OkField {
 /// rest of the request.
 ///
 /// A refusal is only what the rule names: a status in [refusingStatuses],
-/// or a 2xx whose [okField] holds `false`. Every other answer that created
-/// nothing readable stops the outcome partway. There is no way to say
+/// or a 2xx whose [okField] holds `false` and that names no id at
+/// [createdAt]. Every other answer that created nothing readable stops the
+/// outcome partway. There is no way to say
 /// "otherwise, nothing was created", so a wrong rule can call a named 4xx or
 /// an explicit `false` not created, and can never call a 5xx, a dropped
 /// connection or an unreadable body not created.
@@ -118,8 +119,9 @@ final class CreationReadingRule {
   /// [Ran] with every created id when each request created something.
   /// [NothingRan] when none did and each was a named refusal or a request
   /// the driver never sent. Otherwise [StoppedPartway]: its `done` is every
-  /// id read, in order, and its `why` names each request that created
-  /// nothing. So a first message posted and a second refused leaves the
+  /// id read, in order, even one a request that stopped named, and its
+  /// `why` names each request that created nothing or may have. `done`
+  /// doesn't say which request an id came from; `why` places the gaps. So a first message posted and a second refused leaves the
   /// first one's id, and the reply is never read as unposted. No request
   /// sent is [NothingRan].
   ///
@@ -136,14 +138,27 @@ final class CreationReadingRule {
       final read = switch (outcome) {
         Ran(:final output) => _read(output),
         NothingRan(:final why) => _Refused(why),
-        StoppedPartway(:final why) => _Unknown(why),
+        // A response the driver finished with is read for its id, and the
+        // step stays unknown whatever it says.
+        StoppedPartway(:final why, :final done) => _Unknown(
+          why,
+          id: switch (done) {
+            final response? => switch (_read(response)) {
+              _Created(:final id) => id,
+              _Unknown(:final id) => id,
+              _Refused() => null,
+            },
+            null => null,
+          },
+        ),
       };
       switch (read) {
         case _Created(:final id):
           created.add(id);
         case _Refused(:final why):
           notCreated.add('$step$why');
-        case _Unknown(:final why):
+        case _Unknown(:final why, :final id):
+          if (id != null) created.add(id);
           notCreated.add('$step$why');
           anyUnknown = true;
       }
@@ -193,13 +208,19 @@ final class CreationReadingRule {
     if (okField case final okField?) {
       final ok = _at(body, okField.okAt);
       if (ok is! JsonBoolean) {
-        return _Unknown('$status with no true or false at ${okField.okAt}');
+        return _Unknown(
+          '$status with no true or false at ${okField.okAt}',
+          id: id,
+        );
       }
       if (!ok.asBoolean()) {
         // A refusal that names an id contradicts itself; it may have
         // created what it names.
         if (id != null) {
-          return _Unknown('$status, ${okField.okAt} false beside an id');
+          return _Unknown(
+            '$status, ${okField.okAt} false beside an id',
+            id: id,
+          );
         }
         final reason = switch (okField.reasonAt) {
           final at? => _text(_at(body, at)),
@@ -313,11 +334,13 @@ final class _Refused extends _Reading {
   final String why;
 }
 
-/// Neither: something may have been created, for [why].
+/// Neither: something may have been created, for [why]. [id] is an id the
+/// body named even so, kept so `done` holds every id read.
 final class _Unknown extends _Reading {
-  const _Unknown(this.why);
+  const _Unknown(this.why, {this.id});
 
   final String why;
+  final CreatedId? id;
 }
 
 /// The value at [path] in [json], or null when a step finds nothing there.

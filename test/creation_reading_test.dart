@@ -340,11 +340,30 @@ void main() {
       });
     });
 
-    test('ok false beside an id: StoppedPartway, never NothingRan', () {
-      expect(
-        _slack.outcomeOf([_ok('{"ok": false, "ts": "1.2"}')]),
-        isA<StoppedPartway<List<CreatedId>>>(),
-      );
+    test('ok false beside an id: StoppedPartway, the id kept', () {
+      final outcome = _slack.outcomeOf([_ok('{"ok": false, "ts": "1.2"}')]);
+      expect(outcome, isA<StoppedPartway<List<CreatedId>>>());
+      expect(_ids(outcome), ['1.2']);
+    });
+
+    test('ok not a boolean beside an id: StoppedPartway, the id kept', () {
+      for (final body in ['{"ts": "1.2"}', '{"ok": "true", "ts": "1.2"}']) {
+        final outcome = _slack.outcomeOf([_ok(body)]);
+        expect(outcome, isA<StoppedPartway<List<CreatedId>>>(), reason: body);
+        expect(_ids(outcome), ['1.2'], reason: body);
+      }
+    });
+
+    test("a driver's StoppedPartway is read for its id, and stays unknown", () {
+      final finished = SuccessfulResponse(switch (ResponseStatus.parse(201)) {
+        final SuccessfulStatus status => status,
+        _ => fail('201'),
+      }, body: const TextBody('{"id": "a"}'));
+      final outcome = _teams.outcomeOf([
+        StoppedPartway(why: 'body over the limit', done: finished),
+      ]);
+      expect(outcome, isA<StoppedPartway<List<CreatedId>>>());
+      expect(_ids(outcome), ['a']);
     });
 
     test('a clipped reason never ends in half a surrogate pair', () {

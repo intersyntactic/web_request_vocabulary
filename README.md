@@ -38,8 +38,17 @@ A web request, from proposal to response.
   with the site of every redirect followed, and never its path or query.
 - `CarriesOutWebRequests` is the driver interface that carries out a
   `GrantedRequest` and returns an `Outcome<WebResponse>`.
+- `CreationReadingRule` reads the outcomes of requests that create
+  something, such as the messages of one reply, as one
+  `Outcome<List<CreatedId>>` (`outcomeOf`). A grant carries it as data:
+  which 4xx statuses are a refusal (`RefusingStatus`, never a 5xx), an
+  optional `OkField` for a site that refuses with a 2xx and `"ok": false`,
+  and the `JsonPath` to the created id. Only a refusal it names, before
+  anything was created, is `NothingRan`; anything else that created nothing
+  readable is `StoppedPartway`, with the ids created before it. Its JSON is
+  `toJson` / `fromJson`, read strictly with checked_json.
 
-`encodeX` / `decodeX` carry each as JSON. A decode throws a
+`encodeX` / `decodeX` carry the others as JSON. A decode throws a
 `FormatException` naming the field, and refuses any key it doesn't expect,
 so a proposal claiming a grant, or a field written for an older version, is
 refused and never silently dropped.

@@ -1,5 +1,29 @@
 # Changelog
 
+## 0.8.0
+
+Adds a rule a grant carries for reading what requests that create
+something created. Nothing existing changes in the API or on the wire.
+
+- `CreationReadingRule(refusingStatuses:, okField:, createdAt:)` and its
+  `outcomeOf(List<Outcome<WebResponse>>)`, which folds the outcomes of
+  requests sent in order into one `Outcome<List<CreatedId>>`. `Ran` when
+  every request created an id. A refusal the rule names (a status in
+  `refusingStatuses`, or a 2xx whose `OkField` holds `false`) or a request
+  the driver never sent is `NothingRan` only when nothing before it created
+  anything; after something was created it is `StoppedPartway` with those
+  ids as `done`. Anything else (a 5xx, a timeout, a 4xx it doesn't name, a
+  body that isn't JSON, a missing id, an `ok` that isn't a boolean, a
+  response after a redirect) is `StoppedPartway`. Requests sent after one
+  that created nothing make `done` unknown.
+- `RefusingStatus.parse` accepts only 400 to 499, so no rule can call a
+  5xx a refusal.
+- `OkField(okAt, reasonAt:)`: where a 2xx body says it refused, and where
+  it says why. A reason is clipped to `CreationReadingRule.reasonLength`.
+- The rule's JSON is `toJson` and `CreationReadingRule.fromJson(JsonValue)`,
+  read strictly with checked_json: a refusal names the field by its path
+  and never what it held.
+
 ## 0.7.0
 
 Requires is_web_address_vocabulary ^0.3.0 and checked_json ^0.6.0, now a

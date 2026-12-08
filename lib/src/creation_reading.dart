@@ -1,0 +1,340 @@
+import 'package:checked_json/checked_json.dart';
+import 'package:is_outcome_vocabulary/is_outcome_vocabulary.dart';
+
+import 'web.dart';
+import 'wire.dart';
+
+/// A 4xx status a [CreationReadingRule] names as a refusal: the site
+/// answered and did nothing. A 5xx can't be one, since a server that failed
+/// may have acted before it did.
+final class RefusingStatus implements Comparable<RefusingStatus> {
+  const RefusingStatus._(this.code);
+
+  /// [code] as a refusing status, or null unless it is 400 to 499.
+  static RefusingStatus? parse(int code) =>
+      code >= 400 && code < 500 ? RefusingStatus._(code) : null;
+
+  final int code;
+
+  @override
+  int compareTo(RefusingStatus other) => code.compareTo(other.code);
+
+  @override
+  bool operator ==(Object other) =>
+      other is RefusingStatus && other.code == code;
+
+  @override
+  int get hashCode => code.hashCode;
+
+  @override
+  String toString() => '$code';
+}
+
+/// Where a 2xx body says whether it did what was asked, as Slack's
+/// `{"ok": false, "error": "…"}` does: the value at [okAt] is `true` when it
+/// did and `false` when it refused, and [reasonAt], when there is one,
+/// holds the site's reason for a refusal.
+final class OkField {
+  const OkField(this.okAt, {this.reasonAt});
+
+  final JsonPath okAt;
+  final JsonPath? reasonAt;
+
+  @override
+  bool operator ==(Object other) =>
+      other is OkField && other.okAt == okAt && other.reasonAt == reasonAt;
+
+  @override
+  int get hashCode => Object.hash(okAt, reasonAt);
+}
+
+/// How to read the responses to requests that create something, such as
+/// the messages of one reply, as one [Outcome]: which answers are a
+/// refusal, and where a 2xx body names what it created. It names no
+/// service; a grant carries it as data, so the airlock decides it with the
+/// rest of the request.
+///
+/// A refusal is only what the rule names: a status in [refusingStatuses],
+/// or a 2xx whose [okField] holds `false`. Every other answer that created
+/// nothing readable stops the outcome partway. There is no way to say
+/// "otherwise, nothing was created", so a wrong rule can call a named 4xx or
+/// an explicit `false` not created, and can never call a 5xx, a dropped
+/// connection or an unreadable body not created.
+final class CreationReadingRule {
+  CreationReadingRule({
+    required Iterable<RefusingStatus> refusingStatuses,
+    this.okField,
+    required this.createdAt,
+  }) : refusingStatuses = Set.unmodifiable(refusingStatuses);
+
+  /// The 4xx statuses that mean the site refused and created nothing.
+  final Set<RefusingStatus> refusingStatuses;
+
+  /// Where a 2xx body says it refused, when the site answers a refusal
+  /// with a 2xx; null when it never does.
+  final OkField? okField;
+
+  /// Where a 2xx body holds the id of what it created: a non-empty string,
+  /// or a whole number, read as its digits.
+  final JsonPath createdAt;
+
+  /// The most characters of a site's reason an outcome carries.
+  static const reasonLength = 200;
+
+  /// What became of the requests [sent], in the order they were sent: each
+  /// one's outcome from a [CarriesOutWebRequests].
+  ///
+  /// [Ran] with every created id when each request created something. When
+  /// one did not, it is the last: [NothingRan] when it was a named refusal
+  /// (or a request the driver never sent) and nothing before it created
+  /// anything, and otherwise [StoppedPartway], its `done` the ids created
+  /// before it. So a first message posted and a second refused leaves the
+  /// first one's id, and the reply is never read as unposted. Requests sent
+  /// after one that created nothing make `done` unknown (null), since this
+  /// fold reads them as a mistake, not as a record. No request sent is
+  /// [NothingRan].
+  ///
+  /// A response that came after a redirect is never read: its body is
+  /// another site's, not the one this rule describes. The outcome carries
+  /// ids and reasons, never a body.
+  Outcome<List<CreatedId>> outcomeOf(List<Outcome<WebResponse>> sent) {
+    if (sent.isEmpty) return const NothingRan('no request was sent');
+    final created = <CreatedId>[];
+    for (final (i, outcome) in sent.indexed) {
+      final step = sent.length == 1 ? '' : 'request ${i + 1}: ';
+      final read = switch (outcome) {
+        Ran(:final output) => _read(output),
+        NothingRan(:final why) => _Refused(why),
+        StoppedPartway(:final why) => _Unknown(why),
+      };
+      final String why;
+      switch (read) {
+        case _Created(:final id):
+          created.add(id);
+          continue;
+        case _Refused(why: final reason):
+          if (i == sent.length - 1 && created.isEmpty) {
+            return NothingRan('$step$reason');
+          }
+          why = '$step$reason';
+        case _Unknown(why: final reason):
+          why = '$step$reason';
+      }
+      if (i != sent.length - 1) {
+        return StoppedPartway(
+          why: '$why, and ${sent.length - 1 - i} sent after it',
+          done: null,
+        );
+      }
+      return StoppedPartway(why: why, done: List.unmodifiable(created));
+    }
+    return Ran(List.unmodifiable(created));
+  }
+
+  _Reading _read(WebResponse response) {
+    if (response.redirects.isNotEmpty) {
+      return _Unknown(
+        '${response.status} after a redirect, from a site the rule '
+        "doesn't describe",
+      );
+    }
+    return switch (response) {
+      UnsuccessfulResponse(:final status, :final refusedBecause) =>
+        switch (RefusingStatus.parse(status.code)) {
+          final refusing? when refusingStatuses.contains(refusing) => _Refused(
+            refusedBecause == null
+                ? 'refused: $status'
+                : 'refused: $status ${_clipped(refusedBecause)}',
+          ),
+          _ => _Unknown('$status'),
+        },
+      RedirectNotFollowedResponse(:final status) => _Unknown(
+        '$status, a redirect not followed',
+      ),
+      SuccessfulResponse(:final status, body: TextBody(:final text)) =>
+        _readBody(status, text),
+      SuccessfulResponse(:final status) => _Unknown(
+        '$status with no body kept as text',
+      ),
+    };
+  }
+
+  _Reading _readBody(SuccessfulStatus status, String text) {
+    final JsonValue body;
+    try {
+      body = JsonValue.decode(text);
+    } on FormatException {
+      return _Unknown('$status with a body that is not JSON');
+    }
+    if (okField case final okField?) {
+      final ok = _at(body, okField.okAt);
+      if (ok is! JsonBoolean) {
+        return _Unknown('$status with no true or false at ${okField.okAt}');
+      }
+      if (!ok.asBoolean()) {
+        final reason = switch (okField.reasonAt) {
+          final at? => _text(_at(body, at)),
+          null => null,
+        };
+        return _Refused(
+          reason == null
+              ? 'refused: $status, ${okField.okAt} false'
+              : 'refused: $status, ${okField.okAt} false: ${_clipped(reason)}',
+        );
+      }
+    }
+    final at = _at(body, createdAt);
+    final id = switch (_text(at)) {
+      final text? => CreatedId.parse(text),
+      null when at is JsonNumber => switch (wholeNumber(at.toJson())) {
+        final whole? => CreatedId.parse('$whole'),
+        null => null,
+      },
+      null => null,
+    };
+    return switch (id) {
+      final id? => _Created(id),
+      null => _Unknown('$status with no id at $createdAt'),
+    };
+  }
+
+  /// [json] as `{"refusingStatuses": [429], "ok": {"at": ["ok"],
+  /// "reasonAt": ["error"]}, "createdAt": ["ts"]}`, with `ok` and its
+  /// `reasonAt` only when there is one. Statuses are sorted.
+  JsonObject toJson() => JsonObject.of({
+    'refusingStatuses': [
+      for (final status in refusingStatuses.toList()..sort()) status.code,
+    ],
+    if (okField case final okField?)
+      'ok': {
+        'at': encodeJsonPath(okField.okAt),
+        if (okField.reasonAt case final reasonAt?)
+          'reasonAt': encodeJsonPath(reasonAt),
+      },
+    'createdAt': encodeJsonPath(createdAt),
+  });
+
+  /// The rule [json] holds, as [toJson] writes it. A [JsonFieldException]
+  /// naming the field by its path when a field is missing, of the wrong
+  /// kind or not one of these, a status is not 400 to 499 or is listed
+  /// twice, or a path step is not a key (non-empty, no `@`) or a position
+  /// (not negative). It names fields, never what they held.
+  factory CreationReadingRule.fromJson(JsonValue json) =>
+      json.asObject().strictly(
+        (r) => CreationReadingRule(
+          refusingStatuses: _statusesFrom(r.value('refusingStatuses')),
+          okField: switch (r.valueOrNull('ok')) {
+            final ok? => ok.asObject().strictly(
+              (ok) => OkField(
+                _pathFrom(ok.value('at')),
+                reasonAt: switch (ok.valueOrNull('reasonAt')) {
+                  final at? => _pathFrom(at),
+                  null => null,
+                },
+              ),
+            ),
+            null => null,
+          },
+          createdAt: _pathFrom(r.value('createdAt')),
+        ),
+      );
+
+  @override
+  bool operator ==(Object other) =>
+      other is CreationReadingRule &&
+      other.refusingStatuses.length == refusingStatuses.length &&
+      other.refusingStatuses.containsAll(refusingStatuses) &&
+      other.okField == okField &&
+      other.createdAt == createdAt;
+
+  @override
+  int get hashCode => Object.hash(
+    Object.hashAllUnordered(refusingStatuses),
+    okField,
+    createdAt,
+  );
+}
+
+/// What one response says, read by a [CreationReadingRule].
+sealed class _Reading {
+  const _Reading();
+}
+
+/// It created [id].
+final class _Created extends _Reading {
+  const _Created(this.id);
+
+  final CreatedId id;
+}
+
+/// A refusal the rule names: nothing was created, for [why].
+final class _Refused extends _Reading {
+  const _Refused(this.why);
+
+  final String why;
+}
+
+/// Neither: something may have been created, for [why].
+final class _Unknown extends _Reading {
+  const _Unknown(this.why);
+
+  final String why;
+}
+
+/// The value at [path] in [json], or null when a step finds nothing there.
+JsonValue? _at(JsonValue json, JsonPath path) {
+  var at = json;
+  for (final step in path.steps) {
+    final next = switch (step) {
+      JsonKey(:final name) => switch (JsonObject.parse(at)) {
+        final object? when object.has(name.value) => object.value(name.value),
+        _ => null,
+      },
+      JsonIndex(:final index) =>
+        at is JsonList && index < at.length ? at.elementAt(index) : null,
+    };
+    if (next == null) return null;
+    at = next;
+  }
+  return at;
+}
+
+/// [json]'s text, when it is a non-empty string.
+String? _text(JsonValue? json) =>
+    json is JsonString && json.asString().isNotEmpty ? json.asString() : null;
+
+String _clipped(String reason) =>
+    reason.length <= CreationReadingRule.reasonLength
+    ? reason
+    : '${reason.substring(0, CreationReadingRule.reasonLength)}…';
+
+Set<RefusingStatus> _statusesFrom(JsonValue json) {
+  final statuses = <RefusingStatus>{};
+  for (final item in json.asList()) {
+    final status =
+        RefusingStatus.parse(item.asInteger()) ??
+        (throw JsonFieldException.at(item.path, 'a status from 400 to 499'));
+    if (!statuses.add(status)) {
+      throw JsonFieldException.at(item.path, 'a status not listed before');
+    }
+  }
+  return statuses;
+}
+
+/// [json], a list of keys and positions as [encodeJsonPath] writes it, as a
+/// path.
+JsonPath _pathFrom(JsonValue json) => JsonPath([
+  for (final step in json.asList())
+    if (step is JsonString)
+      JsonKey(
+        JsonFieldName.parse(step.asString()) ??
+            (throw JsonFieldException.at(
+              step.path,
+              'a key that is not empty and holds no "@"',
+            )),
+      )
+    else
+      // Anything but a string must be a position.
+      JsonIndex.of(step.asInteger()) ??
+          (throw JsonFieldException.at(step.path, 'a position, 0 or more')),
+]);

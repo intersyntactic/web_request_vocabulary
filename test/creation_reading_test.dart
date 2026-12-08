@@ -1,0 +1,394 @@
+import 'dart:convert';
+
+import 'package:checked_json/checked_json.dart';
+import 'package:is_outcome_vocabulary/is_outcome_vocabulary.dart';
+import 'package:is_web_address_vocabulary/is_web_address_vocabulary.dart';
+import 'package:is_web_request_vocabulary/is_web_request_vocabulary.dart';
+import 'package:test/test.dart';
+
+JsonPath _path(List<Object> steps) => JsonPath([
+  for (final step in steps)
+    switch (step) {
+      final String name => JsonKey(JsonFieldName.parse(name)!),
+      final int index => JsonIndex.of(index)!,
+      _ => fail('not a step: $step'),
+    },
+]);
+
+RefusingStatus _refusing(int code) => RefusingStatus.parse(code)!;
+
+/// Teams: every 4xx a refusal, the id at `id`.
+final _teams = CreationReadingRule(
+  refusingStatuses: [for (var code = 400; code < 500; code++) _refusing(code)],
+  createdAt: _path(['id']),
+);
+
+/// Slack: only 429 a refusal, `ok` and `error` in a 2xx, the id at `ts`.
+final _slack = CreationReadingRule(
+  refusingStatuses: [_refusing(429)],
+  okField: OkField(_path(['ok']), reasonAt: _path(['error'])),
+  createdAt: _path(['ts']),
+);
+
+Outcome<WebResponse> _ok(String body, {int code = 200, Origin? via}) => Ran(
+  SuccessfulResponse(
+    switch (ResponseStatus.parse(code)) {
+      final SuccessfulStatus status => status,
+      _ => fail('not a 2xx: $code'),
+    },
+    body: TextBody(body),
+    redirects: [?via],
+  ),
+);
+
+Outcome<WebResponse> _failed(int code, {String? because}) => Ran(
+  UnsuccessfulResponse(switch (ResponseStatus.parse(code)) {
+    final UnsuccessfulStatus status => status,
+    _ => fail('not unsuccessful: $code'),
+  }, refusedBecause: because),
+);
+
+/// A request whose answer never came: the connection dropped or timed out.
+const Outcome<WebResponse> _timedOut = StoppedPartway(
+  why: 'timed out',
+  done: null,
+);
+
+List<String>? _ids(Outcome<List<CreatedId>> outcome) => switch (outcome) {
+  Ran(:final output) => [for (final id in output) id.value],
+  StoppedPartway(:final done) =>
+    done == null ? null : [for (final id in done) id.value],
+  NothingRan() => fail('nothing ran: no ids'),
+};
+
+void main() {
+  group('RefusingStatus', () {
+    test('is only 400 to 499', () {
+      expect(RefusingStatus.parse(399), isNull);
+      expect(RefusingStatus.parse(400)?.code, 400);
+      expect(RefusingStatus.parse(499)?.code, 499);
+      expect(RefusingStatus.parse(500), isNull);
+      expect(RefusingStatus.parse(503), isNull);
+    });
+  });
+
+  group('outcomeOf', () {
+    test('every request created something: Ran, ids in order', () {
+      final outcome = _teams.outcomeOf([
+        _ok('{"id": "a"}', code: 201),
+        _ok('{"id": 42}', code: 201),
+      ]);
+      expect(outcome, isA<Ran<List<CreatedId>>>());
+      expect(_ids(outcome), ['a', '42']);
+    });
+
+    test('reads an id down a path through a list', () {
+      final rule = CreationReadingRule(
+        refusingStatuses: const [],
+        createdAt: _path(['messages', 0, 'id']),
+      );
+      expect(_ids(rule.outcomeOf([_ok('{"messages": [{"id": "m1"}]}')])), [
+        'm1',
+      ]);
+    });
+
+    test('a named 4xx on the only request: NothingRan, with its reason', () {
+      final outcome = _teams.outcomeOf([_failed(403, because: 'forbidden')]);
+      expect(outcome, isA<NothingRan>());
+      expect((outcome as NothingRan).why, 'refused: 403 forbidden');
+    });
+
+    test('a request the driver never sent: NothingRan', () {
+      final outcome = _teams.outcomeOf([const NothingRan('sign-in refused')]);
+      expect(outcome, isA<NothingRan>());
+    });
+
+    test('no request: NothingRan', () {
+      expect(_teams.outcomeOf(const []), isA<NothingRan>());
+    });
+
+    test('only a named refusal is ever NothingRan, for every status', () {
+      for (var code = 100; code < 600; code++) {
+        final response = switch (ResponseStatus.parse(code)) {
+          final UnsuccessfulStatus status => Ran(UnsuccessfulResponse(status)),
+          final SuccessfulStatus status => Ran(
+            SuccessfulResponse(status, body: const TextBody('{}')),
+          ),
+          final RedirectStatus status => Ran(
+            RedirectNotFollowedResponse(
+              status,
+              const NoHop(WhyNoHop.noLocation),
+            ),
+          ),
+          null => fail('$code'),
+        };
+        final outcome = _teams.outcomeOf([response]);
+        expect(
+          outcome is NothingRan,
+          code >= 400 && code < 500,
+          reason: '$code',
+        );
+      }
+    });
+
+    test('a 4xx the rule does not name: StoppedPartway', () {
+      final outcome = _slack.outcomeOf([_failed(403)]);
+      expect(outcome, isA<StoppedPartway<List<CreatedId>>>());
+      expect(_ids(outcome), isEmpty);
+    });
+
+    test('a 5xx: StoppedPartway, never NothingRan', () {
+      expect(
+        _teams.outcomeOf([_failed(503)]),
+        isA<StoppedPartway<List<CreatedId>>>(),
+      );
+    });
+
+    test('a timeout: StoppedPartway, never NothingRan', () {
+      expect(
+        _teams.outcomeOf([_timedOut]),
+        isA<StoppedPartway<List<CreatedId>>>(),
+      );
+    });
+
+    test('a 2xx with no id where the rule says: StoppedPartway', () {
+      for (final body in [
+        '{}',
+        '{"id": ""}',
+        '{"id": null}',
+        '{"id": 1.5}',
+        '{"id": {"v": "a"}}',
+        '{"id": ["a"]}',
+        '["a"]',
+      ]) {
+        expect(
+          _teams.outcomeOf([_ok(body)]),
+          isA<StoppedPartway<List<CreatedId>>>(),
+          reason: body,
+        );
+      }
+    });
+
+    test('a 2xx whose body is not JSON, or not one: StoppedPartway', () {
+      for (final body in [
+        '',
+        'ok',
+        '{"id": "a"} x',
+        '{"id": "a", "id": "b"}',
+      ]) {
+        expect(
+          _teams.outcomeOf([_ok(body)]),
+          isA<StoppedPartway<List<CreatedId>>>(),
+          reason: body,
+        );
+      }
+    });
+
+    test('a 2xx with no text body kept: StoppedPartway', () {
+      for (final body in [
+        const NoBody(),
+        const BodyNotJson(),
+        BodyDoesNotFitFields(JsonPath.top),
+      ]) {
+        final response = Ran<WebResponse>(
+          SuccessfulResponse(switch (ResponseStatus.parse(200)) {
+            final SuccessfulStatus status => status,
+            _ => fail('200'),
+          }, body: body),
+        );
+        expect(
+          _teams.outcomeOf([response]),
+          isA<StoppedPartway<List<CreatedId>>>(),
+        );
+      }
+    });
+
+    test('a 2xx after a redirect is not read: StoppedPartway', () {
+      final outcome = _teams.outcomeOf([
+        _ok('{"id": "a"}', via: Origin.parse('https://cdn.example')!),
+      ]);
+      expect(outcome, isA<StoppedPartway<List<CreatedId>>>());
+    });
+
+    group('ok field', () {
+      test('true: the id is read', () {
+        expect(_ids(_slack.outcomeOf([_ok('{"ok": true, "ts": "1.2"}')])), [
+          '1.2',
+        ]);
+      });
+
+      test('false: NothingRan, with the site reason', () {
+        final outcome = _slack.outcomeOf([
+          _ok('{"ok": false, "error": "channel_not_found"}'),
+        ]);
+        expect(outcome, isA<NothingRan>());
+        expect((outcome as NothingRan).why, contains('channel_not_found'));
+      });
+
+      test('false with no reason: NothingRan', () {
+        expect(_slack.outcomeOf([_ok('{"ok": false}')]), isA<NothingRan>());
+      });
+
+      test('a long reason is clipped', () {
+        final outcome = _slack.outcomeOf([
+          _ok(jsonEncode({'ok': false, 'error': 'x' * 1000})),
+        ]);
+        expect(
+          (outcome as NothingRan).why.length,
+          lessThan(CreationReadingRule.reasonLength + 50),
+        );
+      });
+
+      test('missing or of the wrong type: StoppedPartway', () {
+        for (final body in [
+          '{"ts": "1.2"}',
+          '{"ok": "false", "ts": "1.2"}',
+          '{"ok": 0, "ts": "1.2"}',
+          '{"ok": null, "ts": "1.2"}',
+        ]) {
+          expect(
+            _slack.outcomeOf([_ok(body)]),
+            isA<StoppedPartway<List<CreatedId>>>(),
+            reason: body,
+          );
+        }
+      });
+    });
+
+    group('several requests', () {
+      test(
+        'posted, then a named refusal: StoppedPartway with the first id',
+        () {
+          final outcome = _teams.outcomeOf([
+            _ok('{"id": "a"}', code: 201),
+            _failed(403),
+          ]);
+          expect(outcome, isA<StoppedPartway<List<CreatedId>>>());
+          expect(_ids(outcome), ['a']);
+        },
+      );
+
+      test('posted, then ok false: StoppedPartway with the first id', () {
+        final outcome = _slack.outcomeOf([
+          _ok('{"ok": true, "ts": "1"}'),
+          _ok('{"ok": false, "error": "rate_limited"}'),
+        ]);
+        expect(outcome, isA<StoppedPartway<List<CreatedId>>>());
+        expect(_ids(outcome), ['1']);
+      });
+
+      test('posted, then never sent: StoppedPartway with the first id', () {
+        final outcome = _teams.outcomeOf([
+          _ok('{"id": "a"}'),
+          const NothingRan('sign-in refused'),
+        ]);
+        expect(outcome, isA<StoppedPartway<List<CreatedId>>>());
+        expect(_ids(outcome), ['a']);
+      });
+
+      test('posted, then a timeout: StoppedPartway with the first id', () {
+        final outcome = _teams.outcomeOf([_ok('{"id": "a"}'), _timedOut]);
+        expect(outcome, isA<StoppedPartway<List<CreatedId>>>());
+        expect(_ids(outcome), ['a']);
+      });
+
+      test('a request sent after one that created nothing: done unknown', () {
+        final outcome = _teams.outcomeOf([_failed(403), _ok('{"id": "b"}')]);
+        expect(outcome, isA<StoppedPartway<List<CreatedId>>>());
+        expect(_ids(outcome), isNull);
+      });
+
+      test('says which request stopped it', () {
+        final outcome = _teams.outcomeOf([_ok('{"id": "a"}'), _failed(503)]);
+        expect((outcome as StoppedPartway).why, startsWith('request 2: 503'));
+      });
+    });
+  });
+
+  group('wire', () {
+    CreationReadingRule overTheWire(CreationReadingRule rule) =>
+        CreationReadingRule.fromJson(
+          JsonValue.decode(jsonEncode(rule.toJson())),
+        );
+
+    test('round-trips, with and without an ok field', () {
+      for (final rule in [
+        _teams,
+        _slack,
+        CreationReadingRule(
+          refusingStatuses: [_refusing(429)],
+          okField: OkField(_path(['ok'])),
+          createdAt: _path(['messages', 0, 'id']),
+        ),
+      ]) {
+        expect(overTheWire(rule), rule);
+      }
+    });
+
+    test('writes statuses sorted, and paths as keys and positions', () {
+      final rule = CreationReadingRule(
+        refusingStatuses: [_refusing(429), _refusing(400)],
+        okField: OkField(_path(['ok']), reasonAt: _path(['error'])),
+        createdAt: _path(['messages', 0, 'id']),
+      );
+      expect(rule.toJson(), {
+        'refusingStatuses': [400, 429],
+        'ok': {
+          'at': ['ok'],
+          'reasonAt': ['error'],
+        },
+        'createdAt': ['messages', 0, 'id'],
+      });
+    });
+
+    Object? refusal(String text) {
+      try {
+        CreationReadingRule.fromJson(JsonValue.decode(text));
+      } on JsonFieldException catch (e) {
+        return e.message;
+      }
+      return fail('read: $text');
+    }
+
+    test('refuses what a rule cannot be, naming the field', () {
+      final refusals = {
+        '{"refusingStatuses": [503], "createdAt": ["id"]}':
+            'refusingStatuses[0]',
+        '{"refusingStatuses": [429, 429], "createdAt": ["id"]}':
+            'refusingStatuses[1]',
+        '{"refusingStatuses": [], "createdAt": [""]}': 'createdAt[0]',
+        '{"refusingStatuses": [], "createdAt": ["a@b"]}': 'createdAt[0]',
+        '{"refusingStatuses": [], "createdAt": [-1]}': 'createdAt[0]',
+        '{"refusingStatuses": [], "createdAt": [true]}': 'createdAt[0]',
+        '{"refusingStatuses": [], "createdAt": "id"}': 'createdAt',
+        '{"refusingStatuses": []}': 'createdAt',
+        '{"createdAt": ["id"]}': 'refusingStatuses',
+        '{"refusingStatuses": [], "createdAt": [], "ok": {}}': 'ok.at',
+      };
+      for (final MapEntry(key: text, value: field) in refusals.entries) {
+        expect(refusal(text), contains(field), reason: text);
+      }
+    });
+
+    test('refuses a field it does not have, without naming it', () {
+      final message = refusal(
+        '{"refusingStatuses": [], "createdAt": [], "secretKey": 1}',
+      );
+      expect(message, isNot(contains('secretKey')));
+      expect(
+        refusal(
+          '{"refusingStatuses": [], "createdAt": [], '
+          '"ok": {"at": [], "secretKey": 1}}',
+        ),
+        isNot(contains('secretKey')),
+      );
+    });
+
+    test('never repeats a refused value', () {
+      expect(
+        refusal('{"refusingStatuses": [], "createdAt": ["tok@en"]}'),
+        isNot(contains('tok@en')),
+      );
+    });
+  });
+}

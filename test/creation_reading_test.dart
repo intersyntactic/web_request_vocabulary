@@ -446,6 +446,10 @@ void main() {
         (_path(['a', 0, 0, 'b']), null),
         (_path(['a', 'b']), OkField(_path(['a']))),
         (_path(['a']), OkField(_path(['ok']), reasonAt: _path(['a', 'b']))),
+        // `a` read as a list for one path and as an object for the other.
+        (_path(['a', 0, 'b']), OkField(_path(['a', 'b']))),
+        // The top read as a list for one path and as an object for the other.
+        (_path([0, 'id']), OkField(_path(['ok']))),
       ];
       for (final (createdAt, okField) in refused) {
         expect(
@@ -464,7 +468,10 @@ void main() {
       expect(
         CreationReadingRule.of(
           refusingStatuses: const [],
-          okField: OkField(_path(['r', 'ok']), reasonAt: _path(['r', 'ok'])),
+          okField: OkField(
+            _path(['r', 0, 'ok']),
+            reasonAt: _path(['r', 1, 'ok']),
+          ),
           createdAt: _path(['r', 0, 'id']),
         ),
         isNotNull,

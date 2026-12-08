@@ -19,7 +19,8 @@ something created. Nothing existing changes in the API or on the wire.
   requests keeps, derived from the rule's own paths, so the body read
   always holds every field the rule reads. `of` is null for paths one set
   of kept fields can't hold: empty, ending in a list position, two
-  positions in a row, or one path's keys beginning another's.
+  positions in a row, one path's keys beginning another's, or one field
+  read as a list by one path and as an object by another.
 - `RefusingStatus.parse` accepts only 400 to 499, so no rule can call a
   5xx a refusal.
 - `OkField(okAt, reasonAt:)`: where a 2xx body says it refused, and where

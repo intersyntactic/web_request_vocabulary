@@ -378,44 +378,52 @@ String _clipped(String reason) {
 
 /// One set of kept fields holding every field [paths] reach, a position
 /// keeping that field in every item of its list; or null when a path is
-/// empty, ends in a position, holds two positions in a row, or its keys
-/// begin another path's keys.
+/// empty, ends in a position, holds two positions in a row, or reads a
+/// field another path reads another way: as a value against an object, or
+/// as a list against an object.
 JsonFieldsToKeep? _fieldsReading(List<JsonPath> paths) {
   final top = _KeptFieldTree();
   for (final path in paths) {
     if (path.steps.isEmpty || path.steps.last is! JsonKey) return null;
-    final keys = <JsonFieldName>[];
-    JsonPathStep? previous;
+    final keys = <({bool inList, JsonFieldName name})>[];
+    var inList = false;
     for (final step in path.steps) {
       switch (step) {
         case JsonKey(:final name):
-          keys.add(name);
+          keys.add((inList: inList, name: name));
+          inList = false;
         case JsonIndex():
           // A list of lists can't be kept: each item of a kept list must
           // be an object.
-          if (previous is JsonIndex) return null;
+          if (inList) return null;
+          inList = true;
       }
-      previous = step;
     }
     if (!top.add(keys)) return null;
   }
   return top.fields();
 }
 
-/// The fields a [CreationReadingRule] reads, by their keys alone.
+/// The fields a [CreationReadingRule] reads, each key with whether it is
+/// reached through a list.
 final class _KeptFieldTree {
   final _below = <JsonFieldName, _KeptFieldTree>{};
 
   /// Whether this field is read as a value, not as an object of fields.
   var _isValue = false;
 
+  /// Whether the fields below are read in each item of a list (true) or in
+  /// an object (false); null until one is added.
+  bool? _belowInList;
+
   /// Adds the field [keys] reach as a value; false when that field, or one
-  /// on the way to it, is already read the other way.
-  bool add(List<JsonFieldName> keys) {
+  /// on the way to it, is already read another way.
+  bool add(List<({bool inList, JsonFieldName name})> keys) {
     var tree = this;
-    for (final key in keys) {
+    for (final (:inList, :name) in keys) {
       if (tree._isValue) return false;
-      tree = tree._below.putIfAbsent(key, _KeptFieldTree.new);
+      if ((tree._belowInList ??= inList) != inList) return false;
+      tree = tree._below.putIfAbsent(name, _KeptFieldTree.new);
     }
     if (tree._below.isNotEmpty) return false;
     tree._isValue = true;

@@ -1,5 +1,21 @@
 # Changelog
 
+## 0.7.0
+
+Requires is_web_address_vocabulary ^0.3.0 and checked_json ^0.6.0, now a
+direct dependency. Nothing changes in this package's API or on the wire, and
+every refusal reads as before.
+
+- is_web_address_vocabulary 0.3.0's decoders take a checked_json
+  `JsonValue` and no field name. Each call here passes
+  `JsonValue.parse(value)` and still reads through `_readAt`, so a refusal
+  from one names this package's field (`request.origin: not readable`) and
+  carries nothing from the refused value.
+- An object is read with `JsonObject.parse`, which also refuses a value
+  inside it that isn't JSON (a `DateTime`, `NaN`), by position.
+- Version 0.7.0 rather than 0.6.1, so no build pinned to ^0.6.0 resolves
+  onto web_address 0.3.0.
+
 ## 0.6.0
 
 Breaking, in the API and on the wire: a granted request carries a

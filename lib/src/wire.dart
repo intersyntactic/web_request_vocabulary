@@ -1,6 +1,7 @@
 import 'dart:convert';
 import 'dart:typed_data';
 
+import 'package:checked_json/checked_json.dart';
 import 'package:is_sign_in_vocabulary/is_sign_in_vocabulary.dart';
 import 'package:is_web_address_vocabulary/is_web_address_vocabulary.dart';
 
@@ -38,12 +39,9 @@ T _readAt<T>(String field, T Function() read) {
   }
 }
 
-/// [json] as a `Map<String, Object?>` holding no key but [keys].
-Map<String, Object?> _object(Object? json, String field, Set<String> keys) {
-  final map = switch (json) {
-    final Map<String, Object?> map => map,
-    _ => _refused(field, 'not an object'),
-  };
+/// [json] as a [JsonObject] holding no key but [keys].
+JsonObject _object(Object? json, String field, Set<String> keys) {
+  final map = JsonObject.parse(json) ?? _refused(field, 'not an object');
   if (!keys.containsAll(map.keys)) {
     _refused(field, 'carries a key not expected here');
   }
@@ -178,13 +176,16 @@ GrantedRequest decodeGrantedRequest(
 ProposedRequest _proposedFrom(Map<String, Object?> map, String field) {
   final origin = _readAt(
     '$field.origin',
-    () => decodeOrigin(map['origin'], '$field.origin'),
+    () => decodeOrigin(JsonValue.parse(map['origin'])),
   );
   final method = map.containsKey('method')
       ? decodeMethod(map['method'], '$field.method')
       : Method.get;
   final path = map.containsKey('path')
-      ? _readAt('$field.path', () => decodeWebPath(map['path'], '$field.path'))
+      ? _readAt(
+          '$field.path',
+          () => decodeWebPath(JsonValue.parse(map['path'])),
+        )
       : WebPath.root;
   final signIn = map['signIn'] == null
       ? null
@@ -250,7 +251,7 @@ RedirectRule _redirectRule(Object? json, String field) {
     'stayUnder' when !map.containsKey('to') => RedirectsStayUnder(
       _readAt(
         '$field.under',
-        () => decodeAddressPrefix(map['under'], '$field.under'),
+        () => decodeAddressPrefix(JsonValue.parse(map['under'])),
       ),
     ),
     'to' when !map.containsKey('under') => _redirectsTo(map['to'], field),
@@ -285,7 +286,7 @@ RedirectsTo _redirectsTo(Object? json, String field) {
 
 /// One site of a `to` rule, refused at [field] when it is not https.
 HttpsOrigin _httpsSite(Object? json, String field) =>
-    HttpsOrigin.of(_readAt(field, () => decodeOrigin(json, field))) ??
+    HttpsOrigin.of(_readAt(field, () => decodeOrigin(JsonValue.parse(json)))) ??
     _refused(field, 'not https');
 
 // BodyToKeep
@@ -336,20 +337,17 @@ ResponseBodyRule decodeResponseBodyRule(
 /// A non-empty object of names, each holding `true` or nested fields. A
 /// refusal names [field], the whole tree, and never a name inside it.
 JsonFieldsToKeep _fields(Object? json, String field) {
-  final map = switch (json) {
-    final Map<String, Object?> map => map,
-    _ => _refused(field, 'not an object'),
-  };
+  final map = JsonObject.parse(json) ?? _refused(field, 'not an object');
   return JsonFieldsToKeep.of({
         for (final MapEntry(:key, :value) in map.entries)
           JsonFieldName.parse(key) ??
               _refused(
                 field,
                 'names a field that is empty or holds "@"',
-              ): switch (value) {
-            true => const KeptScalar(),
-            final Map<String, Object?> nested => _fields(nested, field),
-            _ => _refused(field, 'holds a value not true or an object'),
+              ): switch (JsonObject.parse(value)) {
+            final nested? => _fields(nested, field),
+            null when value == true => const KeptScalar(),
+            null => _refused(field, 'holds a value not true or an object'),
           },
       }) ??
       _refused(field, 'empty');
@@ -564,7 +562,7 @@ RedirectNotFollowed decodeRedirectNotFollowed(
   if (!map.containsKey('to')) _refused('$field.to', 'missing');
   return HopRefused(
     refused,
-    to: _readAt('$field.to', () => decodeOrigin(map['to'], '$field.to')),
+    to: _readAt('$field.to', () => decodeOrigin(JsonValue.parse(map['to']))),
   );
 });
 
@@ -575,7 +573,7 @@ List<Origin> _redirects(Map<String, Object?> map, String field) =>
         for (final (i, site) in list.indexed)
           _readAt(
             '$field.redirects[$i]',
-            () => decodeOrigin(site, '$field.redirects[$i]'),
+            () => decodeOrigin(JsonValue.parse(site)),
           ),
       ],
       _ => _refused('$field.redirects', 'not a list'),

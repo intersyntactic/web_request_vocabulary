@@ -638,6 +638,14 @@ final class BytesBody extends ResponseBody {
   final Uint8List bytes;
 }
 
+/// A 2xx body the driver received whole and then left out, so the outcome
+/// it records fits the logbook's limit on one write. The request was
+/// carried out, and its status, created id and redirects are all kept:
+/// only this body is dropped. Its length isn't kept either.
+final class BodyTooLargeToRecord extends ResponseBody {
+  const BodyTooLargeToRecord();
+}
+
 /// A response's HTTP status, 100 to 599: a [SuccessfulStatus] for 2xx, a
 /// [RedirectStatus] for 3xx and an [UnsuccessfulStatus] for any other.
 sealed class ResponseStatus {

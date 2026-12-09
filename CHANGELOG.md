@@ -1,5 +1,32 @@
 # Changelog
 
+## 0.9.0
+
+**Breaking:** `ResponseBody` gains a case, so every exhaustive switch on
+it needs one more arm. The wire gains one body kind and one optional rule
+field. No existing encoding changes.
+
+- `BodyTooLargeToRecord`, wire `{"kind":"tooLargeToRecord"}`, read
+  strictly. It means a 2xx body the driver received whole and left out so
+  the outcome fits the logbook's limit on one write: the request ran, and
+  its status, created id and redirects are kept. It is a `ResponseBody`
+  directly, not a `BodyNotKept`, and carries nothing, not even the length.
+  `CreationReadingRule.outcomeOf` reads one as it reads any 2xx with no
+  text kept: `StoppedPartway`, never `NothingRan`.
+- `KeepsJsonFields(fields, keepsWhetherMorePages: true)` keeps whether an
+  OData service's top object holds `@odata.nextLink`, and never the link.
+  The kept object then always holds `KeepsJsonFields.morePagesName`
+  (`@morePages`), true or false, so a reader can require it. No
+  `JsonFieldName` can be that name, so no kept field can take its place.
+  A link that isn't a string with text in it, and a list at the top (which
+  can't say), are `BodyDoesNotFitFields` at the top. Without the flag
+  nothing changes. On the wire it is `"morePages": true`, written only when
+  set; `false` or `null` there is refused, so one rule has one encoding.
+- Value equality (`==` and `hashCode`) on `KeepsWholeBody`,
+  `KeepsJsonFields`, `JsonFieldsToKeep` and `KeptScalar`. Fields compare
+  by name and what each keeps, nested too, whatever order they were built
+  in. A rule read back from the wire equals the one written.
+
 ## 0.8.0
 
 Adds a rule a grant carries for reading what requests that create

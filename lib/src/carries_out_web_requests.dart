@@ -21,16 +21,20 @@ import 'web.dart';
 ///
 /// Under [KeepsJsonFields], a 2xx body's bytes, within that same size,
 /// go to [KeepsJsonFields.keepFrom], and its result is the body: a
-/// [TextBody] of only the named fields, or a [BodyNotKept], which takes the
-/// place of the text rules above (bytes that aren't UTF-8 are
+/// [TextBody] of the named fields (and `@morePages` when the rule
+/// [KeepsJsonFields.keepsWhetherMorePages]), or a [BodyNotKept], which
+/// takes the place of the text rules above (bytes that aren't UTF-8 are
 /// [BodyNotJson], not [StoppedPartway]). The body as sent is never kept,
 /// logged or decoded loosely instead.
 ///
-/// Under either rule, when the outcome as a whole would be too large for
-/// the logbook to record in one write, the driver may put a
-/// [BodyTooLargeToRecord] in place of any 2xx body it kept, and keeps
-/// every status, created id and redirect. A body it received whole and
-/// dropped this way is not [StoppedPartway]: the request ran.
+/// Two limits, and they differ. A single body over the driver's own size
+/// limit is never received whole, so it is [StoppedPartway], as above. A
+/// body within it, received whole, may still not fit: when the outcome as
+/// a whole would be too large for the logbook to record in one write, the
+/// driver may put a [BodyTooLargeToRecord] in place of a [TextBody] or a
+/// [BytesBody], and keeps every status, created id and redirect. That is
+/// not [StoppedPartway]: the request ran. A [BodyNotKept] is never
+/// swapped: it is already small, and it says why the body isn't there.
 ///
 /// It follows a redirect only when [GrantedRequest.decide], given the count
 /// it has followed, returns a [FollowRedirect]. It fetches the hop's

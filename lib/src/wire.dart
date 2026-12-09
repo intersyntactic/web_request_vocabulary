@@ -304,9 +304,10 @@ BodyToKeep decodeBodyToKeep(Object? json, [String field = 'keep']) =>
 
 Object? encodeResponseBodyRule(ResponseBodyRule rule) => switch (rule) {
   KeepsWholeBody() => {'rule': 'wholeBody'},
-  KeepsJsonFields(:final fields) => {
+  KeepsJsonFields(:final fields, :final keepsWhetherMorePages) => {
     'rule': 'jsonFields',
     'fields': _encodeFields(fields),
+    if (keepsWhetherMorePages) 'morePages': true,
   },
 };
 
@@ -324,11 +325,19 @@ ResponseBodyRule decodeResponseBodyRule(
   Object? json, [
   String field = 'keeps',
 ]) => _readAt(field, () {
-  final map = _object(json, field, const {'rule', 'fields'});
+  final map = _object(json, field, const {'rule', 'fields', 'morePages'});
   // wire-ok: this is the wire; decodeX pairs with encodeX above
   return switch (map['rule']) {
     'wholeBody' when map.length == 1 => const KeepsWholeBody(),
-    'jsonFields' => KeepsJsonFields(_fields(map['fields'], '$field.fields')),
+    'jsonFields' => KeepsJsonFields(
+      _fields(map['fields'], '$field.fields'),
+      // Written only when true, so one rule has one encoding.
+      keepsWhetherMorePages: switch (map['morePages']) {
+        null when !map.containsKey('morePages') => false,
+        true => true,
+        _ => _refused('$field.morePages', 'not true'),
+      },
+    ),
     'wholeBody' => _refused(field, 'carries a field its rule does not'),
     _ => _refused('$field.rule', 'not "wholeBody" or "jsonFields"'),
   };
@@ -395,6 +404,7 @@ Object? encodeResponseBody(ResponseBody body) => switch (body) {
     'kind': 'doesNotFitFields',
     'at': encodeJsonPath(at),
   },
+  BodyTooLargeToRecord() => {'kind': 'tooLargeToRecord'},
 };
 
 ResponseBody decodeResponseBody(Object? json, [String field = 'body']) =>
@@ -415,14 +425,17 @@ ResponseBody _responseBody(Object? json, String field) {
     'doesNotFitFields' when _onlyBeside(map, 'at') => BodyDoesNotFitFields(
       decodeJsonPath(map['at'], '$field.at'),
     ),
+    'tooLargeToRecord' when map.length == 1 => const BodyTooLargeToRecord(),
     'none' ||
     'text' ||
     'bytes' ||
     'notJson' ||
-    'doesNotFitFields' => _refused(field, 'carries a field its kind does not'),
+    'doesNotFitFields' ||
+    'tooLargeToRecord' => _refused(field, 'carries a field its kind does not'),
     _ => _refused(
       '$field.kind',
-      'not "none", "text", "bytes", "notJson" or "doesNotFitFields"',
+      'not "none", "text", "bytes", "notJson", "doesNotFitFields" or '
+          '"tooLargeToRecord"',
     ),
   };
 }

@@ -202,6 +202,7 @@ void main() {
         const NoBody(),
         const BodyNotJson(),
         BodyDoesNotFitFields(JsonPath.top),
+        const BodyTooLargeToRecord(),
       ]) {
         final response = Ran<WebResponse>(
           SuccessfulResponse(switch (ResponseStatus.parse(200)) {

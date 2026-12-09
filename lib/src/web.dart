@@ -622,7 +622,8 @@ final class NoBody extends ResponseBody {
 
 /// Text, for [BodyToKeep.text]. Under [KeepsWholeBody], the body decoded
 /// as UTF-8, a leading byte order mark included; under [KeepsJsonFields],
-/// only the named fields, encoded again as JSON, with no byte order mark.
+/// only the named fields, encoded again as JSON, with no byte order mark,
+/// plus `@morePages` when the rule [KeepsJsonFields.keepsWhetherMorePages].
 final class TextBody extends ResponseBody {
   const TextBody(this.text);
 
@@ -636,6 +637,14 @@ final class BytesBody extends ResponseBody {
     : bytes = Uint8List.fromList(bytes).asUnmodifiableView();
 
   final Uint8List bytes;
+}
+
+/// A 2xx body the driver received whole and then left out, so the outcome
+/// it records fits the logbook's limit on one write. The request was
+/// carried out, and its status, created id and redirects are all kept:
+/// only this body is dropped. Its length isn't kept either.
+final class BodyTooLargeToRecord extends ResponseBody {
+  const BodyTooLargeToRecord();
 }
 
 /// A response's HTTP status, 100 to 599: a [SuccessfulStatus] for 2xx, a

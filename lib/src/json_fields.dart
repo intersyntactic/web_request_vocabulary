@@ -303,7 +303,8 @@ final class KeepsJsonFields extends ResponseBodyRule {
   int get hashCode => Object.hash(fields, keepsWhetherMorePages);
 
   /// [bytes], a 2xx response's body, as a [TextBody] holding only
-  /// [fields], or a [BodyNotKept] saying why not; never the body as sent.
+  /// [fields] (and [morePagesName], with [keepsWhetherMorePages]), or a
+  /// [BodyNotKept] saying why not; never the body as sent.
   ///
   /// It is [BodyNotJson] unless [bytes] are UTF-8 with no byte order mark
   /// holding one JSON value and nothing after it: nothing is repaired. It is

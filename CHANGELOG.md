@@ -9,8 +9,11 @@ field. No existing encoding changes.
 - `BodyTooLargeToRecord`, wire `{"kind":"tooLargeToRecord"}`, read
   strictly. It means a 2xx body the driver received whole and left out so
   the outcome fits the logbook's limit on one write: the request ran, and
-  its status, created id and redirects are kept. It is a `ResponseBody`
+  its status, created id and redirects are kept. It takes the place of a
+  `TextBody` or `BytesBody`, never a `BodyNotKept`. It is a `ResponseBody`
   directly, not a `BodyNotKept`, and carries nothing, not even the length.
+  A single body over the driver's own size limit is still `StoppedPartway`,
+  as before: that one was never received whole.
   `CreationReadingRule.outcomeOf` reads one as it reads any 2xx with no
   text kept: `StoppedPartway`, never `NothingRan`.
 - `KeepsJsonFields(fields, keepsWhetherMorePages: true)` keeps whether an

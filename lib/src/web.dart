@@ -622,7 +622,8 @@ final class NoBody extends ResponseBody {
 
 /// Text, for [BodyToKeep.text]. Under [KeepsWholeBody], the body decoded
 /// as UTF-8, a leading byte order mark included; under [KeepsJsonFields],
-/// only the named fields, encoded again as JSON, with no byte order mark.
+/// only the named fields, encoded again as JSON, with no byte order mark,
+/// plus `@morePages` when the rule [KeepsJsonFields.keepsWhetherMorePages].
 final class TextBody extends ResponseBody {
   const TextBody(this.text);
 

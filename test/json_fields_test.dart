@@ -292,9 +292,10 @@ void main() {
     );
     const link =
         'https://graph.example/v1.0/drives/b!x/items/root/children?'
-        r'$skiptoken=$_token';
+        '\$skiptoken=$_token';
 
     test('says true when the body links a next page, never the link', () {
+      expect(link, contains(_token), reason: 'the link must carry the token');
       final body = paging.keepFrom(
         utf8.encode(
           jsonEncode({

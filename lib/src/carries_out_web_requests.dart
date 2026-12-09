@@ -26,6 +26,12 @@ import 'web.dart';
 /// [BodyNotJson], not [StoppedPartway]). The body as sent is never kept,
 /// logged or decoded loosely instead.
 ///
+/// Under either rule, when the outcome as a whole would be too large for
+/// the logbook to record in one write, the driver may put a
+/// [BodyTooLargeToRecord] in place of any 2xx body it kept, and keeps
+/// every status, created id and redirect. A body it received whole and
+/// dropped this way is not [StoppedPartway]: the request ran.
+///
 /// It follows a redirect only when [GrantedRequest.decide], given the count
 /// it has followed, returns a [FollowRedirect]. It fetches the hop's
 /// [FollowRedirect.fetch], with the sign-in only when

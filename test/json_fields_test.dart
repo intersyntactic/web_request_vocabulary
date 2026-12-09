@@ -283,6 +283,216 @@ void main() {
     });
   });
 
+  group('KeepsJsonFields.keepFrom keeping whether there are more pages', () {
+    final paging = KeepsJsonFields(
+      _fields({
+        'value': _fields({'name': _scalar}),
+      }),
+      keepsWhetherMorePages: true,
+    );
+    const link =
+        'https://graph.example/v1.0/drives/b!x/items/root/children?'
+        r'$skiptoken=$_token';
+
+    test('says true when the body links a next page, never the link', () {
+      final body = paging.keepFrom(
+        utf8.encode(
+          jsonEncode({
+            'value': [
+              {'name': 'a.docx', 'id': 'secret-id'},
+            ],
+            '@odata.nextLink': link,
+            '@odata.context': link,
+          }),
+        ),
+      );
+      expect(_kept(body), {
+        'value': [
+          {'name': 'a.docx'},
+        ],
+        KeepsJsonFields.morePagesName: true,
+      });
+      final text = (body as TextBody).text;
+      expect(text, isNot(contains('skiptoken')));
+      expect(text, isNot(contains(_token)));
+      expect(text, isNot(contains('graph.example')));
+    });
+
+    test('says false when the body has no next link', () {
+      expect(
+        _kept(
+          _keep(paging, {
+            'value': [
+              {'name': 'a.docx'},
+            ],
+          }),
+        ),
+        {
+          'value': [
+            {'name': 'a.docx'},
+          ],
+          KeepsJsonFields.morePagesName: false,
+        },
+      );
+    });
+
+    test('says false even when no named field is there', () {
+      expect(_kept(_keep(paging, <String, Object?>{})), {
+        KeepsJsonFields.morePagesName: false,
+      });
+    });
+
+    for (final (what, value) in [
+      ('null', null),
+      ('empty', ''),
+      ('a number', 1),
+      ('true', true),
+      ('an object', {'href': _token}),
+      ('a list', [_token]),
+    ]) {
+      test('a next link that is $what does not fit, at the top', () {
+        expect(
+          _keep(paging, {'value': <Object?>[], '@odata.nextLink': value}),
+          _doesNotFitAt([]),
+        );
+      });
+    }
+
+    test('a list at the top does not fit, since it cannot say', () {
+      expect(
+        _keep(paging, [
+          {'name': 'a.docx'},
+        ]),
+        _doesNotFitAt([]),
+      );
+    });
+
+    test('a named field that does not fit is placed as without paging', () {
+      expect(
+        _keep(paging, {
+          'value': [
+            {'name': <Object?>[]},
+          ],
+          '@odata.nextLink': link,
+        }),
+        _doesNotFitAt(['value', 0, 'name']),
+      );
+    });
+
+    test('a body naming @morePages itself cannot set it', () {
+      expect(
+        _kept(
+          _keep(paging, {
+            'value': <Object?>[],
+            KeepsJsonFields.morePagesName: true,
+          }),
+        ),
+        {'value': <Object?>[], KeepsJsonFields.morePagesName: false},
+      );
+    });
+
+    test('without paging nothing is written, list tops still fit', () {
+      final plain = KeepsJsonFields(paging.fields);
+      expect(
+        _kept(_keep(plain, {'value': <Object?>[], '@odata.nextLink': link})),
+        {'value': <Object?>[]},
+      );
+      expect(_kept(_keep(plain, [<String, Object?>{}])), [<String, Object?>{}]);
+    });
+  });
+
+  group('equality', () {
+    KeepsJsonFields rule(
+      Map<String, KeptJsonValue> fields, {
+      bool more = false,
+    }) => KeepsJsonFields(_fields(fields), keepsWhetherMorePages: more);
+
+    // Built without const, so no two are identical.
+    test('a scalar equals a scalar', () {
+      expect(identical(KeptScalar(), KeptScalar()), isFalse);
+      expect(KeptScalar(), KeptScalar());
+      expect(KeptScalar().hashCode, KeptScalar().hashCode);
+    });
+
+    test('a whole body equals a whole body', () {
+      expect(identical(KeepsWholeBody(), KeepsWholeBody()), isFalse);
+      expect(KeepsWholeBody(), KeepsWholeBody());
+      expect(KeepsWholeBody().hashCode, KeepsWholeBody().hashCode);
+      expect(KeepsWholeBody(), isNot(_listing));
+    });
+
+    test('fields built in another order are equal, nested too', () {
+      final a = rule({
+        'value': _fields({'name': _scalar, 'size': _scalar}),
+        'id': _scalar,
+      });
+      final b = rule({
+        'id': KeptScalar(),
+        'value': _fields({'size': KeptScalar(), 'name': _scalar}),
+      });
+      expect(a, b);
+      expect(a.hashCode, b.hashCode);
+    });
+
+    for (final (what, other) in [
+      (
+        'a field fewer',
+        rule({
+          'value': _fields({'name': _scalar}),
+        }),
+      ),
+      (
+        'a field more',
+        rule({
+          'value': _fields({'name': _scalar, 'size': _scalar}),
+          'id': _scalar,
+          'etag': _scalar,
+        }),
+      ),
+      (
+        'a scalar where fields are kept',
+        rule({'value': _scalar, 'id': _scalar}),
+      ),
+      (
+        'a nested name changed',
+        rule({
+          'value': _fields({'name': _scalar, 'eTag': _scalar}),
+          'id': _scalar,
+        }),
+      ),
+      (
+        'paging on',
+        rule({
+          'value': _fields({'name': _scalar, 'size': _scalar}),
+          'id': _scalar,
+        }, more: true),
+      ),
+    ]) {
+      test('differs with $what', () {
+        final base = rule({
+          'value': _fields({'name': _scalar, 'size': _scalar}),
+          'id': _scalar,
+        });
+        expect(base, isNot(other));
+        expect(other, isNot(base));
+      });
+    }
+
+    test('a rule read back from the wire equals the one written', () {
+      for (final written in [
+        _listing,
+        KeepsJsonFields(_listing.fields, keepsWhetherMorePages: true),
+        const KeepsWholeBody(),
+      ]) {
+        final read = decodeResponseBodyRule(
+          jsonDecode(jsonEncode(encodeResponseBodyRule(written))),
+        );
+        expect(read, written);
+        expect(read.hashCode, written.hashCode);
+      }
+    });
+  });
+
   group('GrantedRequest.under', () {
     final origin = Origin.parse('https://graph.example')!;
 
@@ -418,6 +628,26 @@ void main() {
         {'rule': 'someFields'},
         'request.keeps.rule: not "wholeBody" or "jsonFields"',
       ),
+      'morePages written false': (
+        {
+          'rule': 'jsonFields',
+          'fields': {'name': true},
+          'morePages': false,
+        },
+        'request.keeps.morePages: not true',
+      ),
+      'morePages written null': (
+        {
+          'rule': 'jsonFields',
+          'fields': {'name': true},
+          'morePages': null,
+        },
+        'request.keeps.morePages: not true',
+      ),
+      'morePages on a whole body': (
+        {'rule': 'wholeBody', 'morePages': true},
+        'request.keeps: carries a field its rule does not',
+      ),
     };
     for (final MapEntry(key: what, value: (keeps, message))
         in refusals.entries) {
@@ -433,6 +663,7 @@ void main() {
       const BodyNotJson(),
       BodyDoesNotFitFields(_at(['value', 3, 'folder'])),
       BodyDoesNotFitFields(JsonPath.top),
+      const BodyTooLargeToRecord(),
     ]) {
       test('carries ${body.runtimeType} across', () {
         final json = jsonDecode(jsonEncode(encodeResponseBody(body)));
@@ -478,6 +709,43 @@ void main() {
       expect(
         () => decodeResponseBody({'kind': 'notJson', 'at': <Object?>[]}),
         refusing('body: carries a field its kind does not'),
+      );
+    });
+
+    test('writes a body too large to record as its kind alone', () {
+      expect(encodeResponseBody(const BodyTooLargeToRecord()), {
+        'kind': 'tooLargeToRecord',
+      });
+    });
+
+    test('refuses tooLargeToRecord carrying a field', () {
+      expect(
+        () => decodeResponseBody({'kind': 'tooLargeToRecord', 'text': 'a'}),
+        refusing('body: carries a field its kind does not'),
+      );
+    });
+
+    test('writes morePages only when kept, and carries it across', () {
+      final paging = KeepsJsonFields(
+        _listing.fields,
+        keepsWhetherMorePages: true,
+      );
+      expect(
+        jsonEncode(encodeResponseBodyRule(paging)),
+        '{"rule":"jsonFields","fields":{"value":{"folder":{"childCount":true},'
+        '"name":true,"size":true}},"morePages":true}',
+      );
+      expect(
+        decodeResponseBodyRule(
+          jsonDecode(jsonEncode(encodeResponseBodyRule(paging))),
+        ),
+        paging,
+      );
+      expect(
+        decodeResponseBodyRule(
+          jsonDecode(jsonEncode(encodeResponseBodyRule(_listing))),
+        ),
+        _listing,
       );
     });
   });

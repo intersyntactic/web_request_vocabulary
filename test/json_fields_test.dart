@@ -1,5 +1,6 @@
 import 'dart:convert';
 
+import 'package:checked_json/checked_json.dart';
 import 'package:is_web_address_vocabulary/is_web_address_vocabulary.dart';
 import 'package:is_web_request_vocabulary/is_web_request_vocabulary.dart';
 import 'package:test/test.dart';
@@ -486,7 +487,9 @@ void main() {
         const KeepsWholeBody(),
       ]) {
         final read = decodeResponseBodyRule(
-          jsonDecode(jsonEncode(encodeResponseBodyRule(written))),
+          JsonValue.parse(
+            jsonDecode(jsonEncode(encodeResponseBodyRule(written))),
+          ),
         );
         expect(read, written);
         expect(read.hashCode, written.hashCode);
@@ -540,7 +543,7 @@ void main() {
 
     test('a granted request carries its rule across', () {
       final read = decodeGrantedRequest(
-        jsonDecode(jsonEncode(encodeGrantedRequest(granted))),
+        JsonValue.parse(jsonDecode(jsonEncode(encodeGrantedRequest(granted)))),
       );
       expect(
         encodeResponseBodyRule(read.keeps),
@@ -563,8 +566,8 @@ void main() {
     test('a granted request without keeps is refused', () {
       final json = grantedWith(null)..remove('keeps');
       expect(
-        () => decodeGrantedRequest(json),
-        refusing('request.keeps: missing'),
+        () => decodeGrantedRequest(JsonValue.parse(json)),
+        refusing('`keeps` is not present'),
       );
     });
 
@@ -574,8 +577,8 @@ void main() {
         'keep': 'bytes',
       };
       expect(
-        () => decodeGrantedRequest(json),
-        refusing('request.keeps: cannot be granted to this request'),
+        () => decodeGrantedRequest(JsonValue.parse(json)),
+        refusing('`keeps` is not a rule this request can be granted under'),
       );
     });
 
@@ -587,47 +590,49 @@ void main() {
             'value': {'@microsoft.graph.downloadUrl': true},
           },
         },
-        'request.keeps.fields: names a field that is empty or holds "@"',
+        '`keeps.fields{0}{0}` is not a field name that is not empty and '
+            'holds no "@"',
       ),
       'an empty name': (
         {
           'rule': 'jsonFields',
           'fields': {'': true},
         },
-        'request.keeps.fields: names a field that is empty or holds "@"',
+        '`keeps.fields{0}` is not a field name that is not empty and holds '
+            'no "@"',
       ),
       'no fields': (
         {'rule': 'jsonFields', 'fields': <String, Object?>{}},
-        'request.keeps.fields: empty',
+        '`keeps.fields` is not an object of one field or more',
       ),
       'nested fields that are empty': (
         {
           'rule': 'jsonFields',
           'fields': {'value': <String, Object?>{}},
         },
-        'request.keeps.fields: empty',
+        '`keeps.fields{0}` is not an object of one field or more',
       ),
       'false for a field': (
         {
           'rule': 'jsonFields',
           'fields': {'name': false},
         },
-        'request.keeps.fields: holds a value not true or an object',
+        '`keeps.fields{0}` is not true or an object of fields',
       ),
       'fields missing': (
         {'rule': 'jsonFields'},
-        'request.keeps.fields: not an object',
+        '`keeps.fields` is not present',
       ),
       'a whole body with fields': (
         {
           'rule': 'wholeBody',
           'fields': {'name': true},
         },
-        'request.keeps: carries a field its rule does not',
+        '`keeps` is not limited to the fields its decoder reads (1 more)',
       ),
       'an unknown rule': (
         {'rule': 'someFields'},
-        'request.keeps.rule: not "wholeBody" or "jsonFields"',
+        '`keeps.rule` is not one of `wholeBody`, `jsonFields`',
       ),
       'morePages written false': (
         {
@@ -635,7 +640,7 @@ void main() {
           'fields': {'name': true},
           'morePages': false,
         },
-        'request.keeps.morePages: not true',
+        '`keeps.morePages` is not true, or absent',
       ),
       'morePages written null': (
         {
@@ -643,18 +648,18 @@ void main() {
           'fields': {'name': true},
           'morePages': null,
         },
-        'request.keeps.morePages: not true',
+        '`keeps.morePages` is not true, or absent',
       ),
       'morePages on a whole body': (
         {'rule': 'wholeBody', 'morePages': true},
-        'request.keeps: carries a field its rule does not',
+        '`keeps` is not limited to the fields its decoder reads (1 more)',
       ),
     };
     for (final MapEntry(key: what, value: (keeps, message))
         in refusals.entries) {
       test('refuses $what', () {
         expect(
-          () => decodeGrantedRequest(grantedWith(keeps)),
+          () => decodeGrantedRequest(JsonValue.parse(grantedWith(keeps))),
           refusing(message),
         );
       });
@@ -668,7 +673,7 @@ void main() {
     ]) {
       test('carries ${body.runtimeType} across', () {
         final json = jsonDecode(jsonEncode(encodeResponseBody(body)));
-        final read = decodeResponseBody(json);
+        final read = decodeResponseBody(JsonValue.parse(json));
         expect(encodeResponseBody(read), encodeResponseBody(body));
         expect(read.runtimeType, body.runtimeType);
       });
@@ -687,29 +692,37 @@ void main() {
     for (final key in ['@microsoft.graph.downloadUrl', 'url@odata.x', '']) {
       test('refuses "$key" as a key in a path', () {
         expect(
-          () => decodeResponseBody({
-            'kind': 'doesNotFitFields',
-            'at': ['value', key],
-          }),
-          refusing('body.at[1]: a key that is empty or holds "@"'),
+          () => decodeResponseBody(
+            JsonValue.parse({
+              'kind': 'doesNotFitFields',
+              'at': ['value', key],
+            }),
+          ),
+          refusing('`at[1]` is not a key that is not empty and holds no "@"'),
         );
       });
     }
 
     test('refuses a negative position', () {
       expect(
-        () => decodeResponseBody({
-          'kind': 'doesNotFitFields',
-          'at': ['value', -1],
-        }),
-        refusing('body.at[1]: negative'),
+        () => decodeResponseBody(
+          JsonValue.parse({
+            'kind': 'doesNotFitFields',
+            'at': ['value', -1],
+          }),
+        ),
+        refusing('`at[1]` is not a position, 0 or more'),
       );
     });
 
     test('refuses notJson carrying a field', () {
       expect(
-        () => decodeResponseBody({'kind': 'notJson', 'at': <Object?>[]}),
-        refusing('body: carries a field its kind does not'),
+        () => decodeResponseBody(
+          JsonValue.parse({'kind': 'notJson', 'at': <Object?>[]}),
+        ),
+        refusing(
+          'the value is not limited to the fields its decoder reads (1 more)',
+        ),
       );
     });
 
@@ -721,8 +734,12 @@ void main() {
 
     test('refuses tooLargeToRecord carrying a field', () {
       expect(
-        () => decodeResponseBody({'kind': 'tooLargeToRecord', 'text': 'a'}),
-        refusing('body: carries a field its kind does not'),
+        () => decodeResponseBody(
+          JsonValue.parse({'kind': 'tooLargeToRecord', 'text': 'a'}),
+        ),
+        refusing(
+          'the value is not limited to the fields its decoder reads (1 more)',
+        ),
       );
     });
 
@@ -738,13 +755,17 @@ void main() {
       );
       expect(
         decodeResponseBodyRule(
-          jsonDecode(jsonEncode(encodeResponseBodyRule(paging))),
+          JsonValue.parse(
+            jsonDecode(jsonEncode(encodeResponseBodyRule(paging))),
+          ),
         ),
         paging,
       );
       expect(
         decodeResponseBodyRule(
-          jsonDecode(jsonEncode(encodeResponseBodyRule(_listing))),
+          JsonValue.parse(
+            jsonDecode(jsonEncode(encodeResponseBodyRule(_listing))),
+          ),
         ),
         _listing,
       );

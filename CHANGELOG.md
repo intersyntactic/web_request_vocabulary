@@ -1,5 +1,25 @@
 # Changelog
 
+## 0.10.0
+
+**Breaking:** every `decodeX` takes a checked_json `JsonValue` and nothing
+else: `decodeGrantedRequest(entry.value('request'))` in place of
+`decodeGrantedRequest(map['request'], 'entry.request')`. The wire is
+unchanged.
+
+- A refusal is a `JsonFieldException` (still a `FormatException`) whose
+  path is the field's whole path from where the caller's read began, and
+  whose message is `` `request.keeps.fields{0}` is not true or an object of
+  fields ``. Messages change wording throughout.
+- Inside a `jsonFields` rule, whose keys are the sender's, a refusal now
+  names the field by its position (`keeps.fields{2}{0}`), where it named
+  only the whole tree.
+- An unread field is refused by checked_json's `strictly`, which counts
+  the fields rather than naming them.
+- An integer field (`status`, a path's position) is read as checked_json
+  reads one, so `200.0` is taken as `200`, as a web build would read it.
+- `CreationReadingRule.fromJson` reads its paths with `decodeJsonPath`.
+
 ## 0.9.0
 
 **Breaking:** `ResponseBody` gains a case, so every exhaustive switch on

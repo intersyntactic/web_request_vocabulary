@@ -282,16 +282,16 @@ final class CreationReadingRule {
               okField: switch (r.valueOrNull('ok')) {
                 final ok? => ok.asObject().strictly(
                   (ok) => OkField(
-                    _pathFrom(ok.value('at')),
+                    decodeJsonPath(ok.value('at')),
                     reasonAt: switch (ok.valueOrNull('reasonAt')) {
-                      final at? => _pathFrom(at),
+                      final at? => decodeJsonPath(at),
                       null => null,
                     },
                   ),
                 ),
                 null => null,
               },
-              createdAt: _pathFrom(r.value('createdAt')),
+              createdAt: decodeJsonPath(r.value('createdAt')),
             ) ??
             (throw JsonFieldException.at(
               r.path,
@@ -457,21 +457,3 @@ Set<RefusingStatus> _statusesFrom(JsonValue json) {
   }
   return statuses;
 }
-
-/// [json], a list of keys and positions as [encodeJsonPath] writes it, as a
-/// path.
-JsonPath _pathFrom(JsonValue json) => JsonPath([
-  for (final step in json.asList())
-    if (step is JsonString)
-      JsonKey(
-        JsonFieldName.parse(step.asString()) ??
-            (throw JsonFieldException.at(
-              step.path,
-              'a key that is not empty and holds no "@"',
-            )),
-      )
-    else
-      // Anything but a string must be a position.
-      JsonIndex.of(step.asInteger()) ??
-          (throw JsonFieldException.at(step.path, 'a position, 0 or more')),
-]);

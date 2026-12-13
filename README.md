@@ -56,10 +56,14 @@ A web request, from proposal to response.
   two can't disagree. Its JSON is `toJson` / `fromJson`, read strictly with
   checked_json.
 
-`encodeX` / `decodeX` carry the others as JSON. A decode throws a
-`FormatException` naming the field, and refuses any key it doesn't expect,
-so a proposal claiming a grant, or a field written for an older version, is
-refused and never silently dropped.
+`encodeX` / `decodeX` carry the others as JSON. A decoder takes a
+checked_json `JsonValue`, so read the field from its entry
+(`decodeGrantedRequest(entry.value('request'))`) and a refusal names it by
+its whole path: `` `request.body.contentType` is not a media type ``. A
+refusal is a `JsonFieldException` naming only fields and positions, never
+what they held. A decoder refuses any field it doesn't read, so a proposal
+claiming a grant, or a field written for an older version, is refused and
+never silently dropped.
 
 It holds types and does nothing. It depends only on other vocabularies
 (`is_outcome_vocabulary`, `is_sign_in_vocabulary`,

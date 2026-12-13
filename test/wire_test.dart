@@ -1,6 +1,7 @@
 import 'dart:convert';
 import 'dart:typed_data';
 
+import 'package:checked_json/checked_json.dart';
 import 'package:is_sign_in_vocabulary/is_sign_in_vocabulary.dart';
 import 'package:is_web_address_vocabulary/is_web_address_vocabulary.dart';
 import 'package:is_web_request_vocabulary/is_web_request_vocabulary.dart';
@@ -17,26 +18,40 @@ GrantedRequest? _keepingWholeBody(
 ) => GrantedRequest.under(proposed, redirects, keeps: const KeepsWholeBody());
 
 /// [json] read through a real JSON text, as it crosses a socket.
-Object? _overTheWire(Object? json) => jsonDecode(jsonEncode(json));
+JsonValue _overTheWire(Object? json) => JsonValue.decode(jsonEncode(json));
 
-/// The encoded map of [json], with [changes] laid over it.
-Map<String, Object?> _with(Object? json, Map<String, Object?> changes) => {
+/// The encoded object [json], with [changes] laid over it, read back.
+JsonValue _with(Object? json, Map<String, Object?> changes) => JsonValue.parse({
   ...switch (json) {
     final Map<String, Object?> map => map,
     _ => fail('not an object: $json'),
   },
   ...changes,
+});
+
+/// [json] as a map, or null when it is not one.
+Map<String, Object?>? _asMap(Object? json) => switch (json) {
+  final Map<String, Object?> map => map,
+  _ => null,
 };
 
-Matcher _formatNaming(String field) => throwsA(
-  isA<FormatException>().having((e) => e.message, 'message', contains(field)),
+/// A refusal of the field at [path], whatever it says it wanted.
+Matcher _refusing(String path) =>
+    throwsA(isA<JsonFieldException>().having((e) => '${e.path}', 'path', path));
+
+/// A refusal of the field at [path], saying it should have been [wanted].
+Matcher _refusedAs(String path, String wanted) => throwsA(
+  isA<JsonFieldException>()
+      .having((e) => '${e.path}', 'path', path)
+      .having((e) => e.wanted, 'wanted', wanted),
 );
 
+/// A refusal of an object carrying a field its decoder doesn't read.
 final _unexpectedKey = throwsA(
-  isA<FormatException>().having(
+  isA<JsonFieldException>().having(
     (e) => e.message,
     'message',
-    contains('carries a key not expected here'),
+    contains('is not limited to the fields its decoder reads'),
   ),
 );
 
@@ -71,13 +86,28 @@ void main() {
   group('Method', () {
     for (final method in Method.values) {
       test('round-trips $method', () {
-        expect(decodeMethod(encodeMethod(method)), method);
+        expect(decodeMethod(JsonValue.parse(encodeMethod(method))), method);
       });
     }
 
     test('refuses an unknown method', () {
-      expect(() => decodeMethod('fetch'), throwsFormatException);
+      expect(
+        () => decodeMethod(JsonValue.parse('fetch')),
+        throwsFormatException,
+      );
     });
+  });
+
+  test('a refusal names the field from where the caller\'s read began', () {
+    final entry = JsonObject.decode(
+      jsonEncode({
+        'request': {...?_asMap(encodeProposedRequest(proposed)), 'body': 'hi'},
+      }),
+    );
+    expect(
+      () => decodeProposedRequest(entry.value('request')),
+      _refusedAs('request.body', 'an object'),
+    );
   });
 
   group('ProposedRequest', () {
@@ -143,7 +173,7 @@ void main() {
             'body': {'text': '', 'contentType': 'application/jsön'},
           }),
         ),
-        _formatNaming('request.body.contentType'),
+        _refusedAs('body.contentType', 'a media type'),
       );
     });
 
@@ -152,7 +182,7 @@ void main() {
         () => decodeProposedRequest(
           _with(encodeProposedRequest(proposed), {'body': 'hi'}),
         ),
-        _formatNaming('request.body'),
+        _refusedAs('body', 'an object'),
       );
     });
 
@@ -169,7 +199,7 @@ void main() {
               .having(
                 (e) => e.message,
                 'message',
-                'request.body: not carried by a GET',
+                '`body` is not absent, since a GET carries no body',
               )
               .having((e) => e.toString(), 'text', isNot(contains('SECRET'))),
         ),
@@ -233,8 +263,10 @@ void main() {
 
     test('refuses a grant with no redirect rule', () {
       expect(
-        () => decodeGrantedRequest(encodeProposedRequest(proposed)),
-        _formatNaming('request.redirects'),
+        () => decodeGrantedRequest(
+          JsonValue.parse(encodeProposedRequest(proposed)),
+        ),
+        _refusedAs('redirects', 'present'),
       );
     });
 
@@ -260,7 +292,7 @@ void main() {
             ),
           }),
         ),
-        _formatNaming('request.redirects'),
+        _refusedAs('redirects', 'a rule this request can be granted under'),
       );
     });
 
@@ -276,7 +308,7 @@ void main() {
           isA<FormatException>().having(
             (e) => e.message,
             'message',
-            'request.redirects: cannot be granted to this request',
+            '`redirects` is not a rule this request can be granted under',
           ),
         ),
       );
@@ -307,7 +339,7 @@ void main() {
           isA<FormatException>().having(
             (e) => e.message,
             'message',
-            'request.redirects: cannot be granted to this request',
+            '`redirects` is not a rule this request can be granted under',
           ),
         ),
       );
@@ -315,8 +347,8 @@ void main() {
 
     test('refuses an unknown rule', () {
       expect(
-        () => decodeRedirectRule({'rule': 'match'}),
-        _formatNaming('redirects.rule'),
+        () => decodeRedirectRule(JsonValue.parse({'rule': 'match'})),
+        _refusing('rule'),
       );
     });
 
@@ -327,25 +359,33 @@ void main() {
         'stayUnder',
         {'under': encodeAddressPrefix(under), 'to': 'https://a.example'},
       ),
-      ('to', {'to': 'https://a.example', 'under': encodeAddressPrefix(under)}),
+      (
+        'to',
+        {
+          'to': ['https://a.example'],
+          'under': encodeAddressPrefix(under),
+        },
+      ),
       ('toAnyPublicSite', {'to': 'https://a.example'}),
       ('toAnyPublicSite', {'under': encodeAddressPrefix(under)}),
     ]) {
       test('refuses "$rule" carrying ${extra.keys.join(' and ')}', () {
         expect(
-          () => decodeRedirectRule({'rule': rule, ...extra}),
-          _formatNaming('carries a field its rule does not'),
+          () => decodeRedirectRule(JsonValue.parse({'rule': rule, ...extra})),
+          _unexpectedKey,
         );
       });
     }
 
     test('refuses "to" naming more than a site', () {
       expect(
-        () => decodeRedirectRule({
-          'rule': 'to',
-          'to': ['https://a.example/x?tempauth=t'],
-        }),
-        _formatNaming('redirects.to[0]'),
+        () => decodeRedirectRule(
+          JsonValue.parse({
+            'rule': 'to',
+            'to': ['https://a.example/x?tempauth=t'],
+          }),
+        ),
+        _refusedAs('to[0]', 'an origin'),
       );
     });
 
@@ -353,23 +393,23 @@ void main() {
       (
         'an http site',
         ['https://a.example', 'http://tenant.sharepoint.example'],
-        'redirects.to[1]: not https',
+        '`to[1]` is not an https site',
       ),
-      ('no site', <String>[], 'redirects.to: empty'),
+      ('no site', <String>[], '`to` is not a list of one site or more'),
       (
         'one site spelled two ways',
         ['https://127.0.0.1', 'https://2130706433'],
-        'redirects.to: names a site twice',
+        '`to[1]` is not a site not listed before',
       ),
       (
         'a single site not in a list',
         'https://a.example',
-        'redirects.to: not a list',
+        '`to` is not a list',
       ),
     ]) {
       test('refuses "to" $what', () {
         expect(
-          () => decodeRedirectRule({'rule': 'to', 'to': to}),
+          () => decodeRedirectRule(JsonValue.parse({'rule': 'to', 'to': to})),
           throwsA(
             isA<FormatException>().having((e) => e.message, 'message', says),
           ),
@@ -390,7 +430,7 @@ void main() {
 
     test('refuses "stayUnder" with no prefix', () {
       expect(
-        () => decodeRedirectRule({'rule': 'stayUnder'}),
+        () => decodeRedirectRule(JsonValue.parse({'rule': 'stayUnder'})),
         throwsFormatException,
       );
     });
@@ -425,27 +465,27 @@ void main() {
       (
         'a reason that names a site, without one',
         <String, Object?>{'why': 'otherOrigin'},
-        'notFollowed.to: missing',
+        '`to` is not present',
       ),
       (
         'a reason that names no site, with one',
         <String, Object?>{'why': 'noLocation', 'to': 'https://a.example'},
-        'notFollowed: carries a field its reason does not',
+        'the value is not limited to the fields its decoder reads (1 more)',
       ),
       (
         'a reason that names no site, with a null one',
         <String, Object?>{'why': 'notAWebAddress', 'to': null},
-        'notFollowed: carries a field its reason does not',
+        'the value is not limited to the fields its decoder reads (1 more)',
       ),
       (
         'a reason that names a site, with a null one',
         <String, Object?>{'why': 'tooManyRedirects', 'to': null},
-        'notFollowed.to: not readable',
+        '`to` is not an origin',
       ),
     ]) {
       test('refuses $what', () {
         expect(
-          () => decodeRedirectNotFollowed(json),
+          () => decodeRedirectNotFollowed(JsonValue.parse(json)),
           throwsA(
             isA<FormatException>().having((e) => e.message, 'message', message),
           ),
@@ -470,15 +510,19 @@ void main() {
 
     test('refuses a field its kind does not carry', () {
       expect(
-        () => decodeResponseBody({'kind': 'text', 'text': 'a', 'base64': ''}),
+        () => decodeResponseBody(
+          JsonValue.parse({'kind': 'text', 'text': 'a', 'base64': ''}),
+        ),
         throwsFormatException,
       );
     });
 
     test('refuses bytes that are not base64', () {
       expect(
-        () => decodeResponseBody({'kind': 'bytes', 'base64': '!!'}),
-        _formatNaming('body.base64'),
+        () => decodeResponseBody(
+          JsonValue.parse({'kind': 'bytes', 'base64': '!!'}),
+        ),
+        _refusedAs('base64', 'base64'),
       );
     });
   });
@@ -509,16 +553,18 @@ void main() {
 
     test('refuses an empty created id', () {
       expect(
-        () => decodeWebResponse({
-          'outcome': 'successful',
-          'status': 201,
-          'created': '',
-        }),
+        () => decodeWebResponse(
+          JsonValue.parse({
+            'outcome': 'successful',
+            'status': 201,
+            'created': '',
+          }),
+        ),
         throwsA(
           isA<FormatException>().having(
             (e) => e.message,
             'message',
-            'webResponse.created: empty',
+            '`created` is not a created id',
           ),
         ),
       );
@@ -554,36 +600,39 @@ void main() {
 
     test('refuses a redirect not followed with no reason', () {
       expect(
-        () => decodeWebResponse({
-          'outcome': 'redirectNotFollowed',
-          'status': 302,
-        }),
-        _formatNaming('webResponse.notFollowed'),
+        () => decodeWebResponse(
+          JsonValue.parse({'outcome': 'redirectNotFollowed', 'status': 302}),
+        ),
+        _refusedAs('notFollowed', 'present'),
       );
     });
 
     test('refuses an unknown reason', () {
       expect(
-        () => decodeWebResponse({
-          'outcome': 'redirectNotFollowed',
-          'status': 302,
-          'notFollowed': {'why': 'felt like it'},
-        }),
-        _formatNaming('webResponse.notFollowed.why'),
+        () => decodeWebResponse(
+          JsonValue.parse({
+            'outcome': 'redirectNotFollowed',
+            'status': 302,
+            'notFollowed': {'why': 'felt like it'},
+          }),
+        ),
+        _refusing('notFollowed.why'),
       );
     });
 
     test('refuses a reason whose site carries a path, without repeating '
         'the token', () {
       expect(
-        () => decodeWebResponse({
-          'outcome': 'redirectNotFollowed',
-          'status': 302,
-          'notFollowed': {
-            'why': 'otherOrigin',
-            'to': 'https://a.example/download?sig=SECRET',
-          },
-        }),
+        () => decodeWebResponse(
+          JsonValue.parse({
+            'outcome': 'redirectNotFollowed',
+            'status': 302,
+            'notFollowed': {
+              'why': 'otherOrigin',
+              'to': 'https://a.example/download?sig=SECRET',
+            },
+          }),
+        ),
         throwsA(
           isA<FormatException>()
               .having((e) => e.message, 'message', contains('notFollowed.to'))
@@ -594,16 +643,20 @@ void main() {
 
     test('refuses a 3xx outcome without a 3xx status, and the reverse', () {
       expect(
-        () => decodeWebResponse({
-          'outcome': 'redirectNotFollowed',
-          'status': 404,
-          'notFollowed': {'why': 'noLocation'},
-        }),
-        _formatNaming('webResponse.status'),
+        () => decodeWebResponse(
+          JsonValue.parse({
+            'outcome': 'redirectNotFollowed',
+            'status': 404,
+            'notFollowed': {'why': 'noLocation'},
+          }),
+        ),
+        _refusing('status'),
       );
       expect(
-        () => decodeWebResponse({'outcome': 'unsuccessful', 'status': 302}),
-        _formatNaming('webResponse.status'),
+        () => decodeWebResponse(
+          JsonValue.parse({'outcome': 'unsuccessful', 'status': 302}),
+        ),
+        _refusing('status'),
       );
     });
 
@@ -623,59 +676,92 @@ void main() {
 
     test('refuses a body on an unsuccessful response', () {
       expect(
-        () => decodeWebResponse({
-          'outcome': 'unsuccessful',
-          'status': 500,
-          'body': {'kind': 'text', 'text': 'x'},
-        }),
+        () => decodeWebResponse(
+          JsonValue.parse({
+            'outcome': 'unsuccessful',
+            'status': 500,
+            'body': {'kind': 'text', 'text': 'x'},
+          }),
+        ),
         _unexpectedKey,
       );
     });
 
     test('refuses refusedBecause on a successful response', () {
       expect(
-        () => decodeWebResponse({
-          'outcome': 'successful',
-          'status': 200,
-          'refusedBecause': 'x',
-        }),
+        () => decodeWebResponse(
+          JsonValue.parse({
+            'outcome': 'successful',
+            'status': 200,
+            'refusedBecause': 'x',
+          }),
+        ),
         _unexpectedKey,
       );
     });
 
     test('refuses a status that does not match the outcome', () {
       expect(
-        () => decodeWebResponse({'outcome': 'successful', 'status': 500}),
-        _formatNaming('webResponse.status'),
+        () => decodeWebResponse(
+          JsonValue.parse({'outcome': 'successful', 'status': 500}),
+        ),
+        _refusing('status'),
       );
       expect(
-        () => decodeWebResponse({'outcome': 'unsuccessful', 'status': 204}),
-        _formatNaming('webResponse.status'),
+        () => decodeWebResponse(
+          JsonValue.parse({'outcome': 'unsuccessful', 'status': 204}),
+        ),
+        _refusing('status'),
+      );
+    });
+
+    test('reads a status written as a whole double, as a web build would', () {
+      expect(
+        decodeWebResponse(
+          JsonValue.decode('{"outcome":"unsuccessful","status":404.0}'),
+        ).status.code,
+        404,
+      );
+      expect(
+        () => decodeWebResponse(
+          JsonValue.decode('{"outcome":"unsuccessful","status":404.5}'),
+        ),
+        _refusedAs('status', 'an integer'),
+      );
+      expect(
+        () => decodeWebResponse(
+          JsonValue.decode('{"outcome":"unsuccessful","status":"404"}'),
+        ),
+        _refusedAs('status', 'an integer'),
       );
     });
 
     test('refuses a status outside 100 to 599', () {
       expect(
-        () => decodeWebResponse({'outcome': 'unsuccessful', 'status': -7}),
-        _formatNaming('webResponse.status'),
+        () => decodeWebResponse(
+          JsonValue.parse({'outcome': 'unsuccessful', 'status': -7}),
+        ),
+        _refusing('status'),
       );
     });
 
     test('refuses a 0.1 response with no outcome', () {
       expect(
-        () => decodeWebResponse({'status': 200}),
-        _formatNaming('webResponse.outcome'),
+        () => decodeWebResponse(JsonValue.parse({'status': 200})),
+        _refusing('outcome'),
       );
     });
 
     test('refuses a recorded redirect that is more than a site', () {
       expect(
-        () => decodeWebResponse({
-          'outcome': 'successful',
-          'status': 200,
-          'redirects': ['https://a.example/x?sig=t'],
-        }),
-        _formatNaming('webResponse.redirects[0]'),
+        () => decodeWebResponse(
+          JsonValue.parse({
+            'outcome': 'successful',
+            'status': 200,
+            'redirects': ['https://a.example/x?sig=t'],
+          }),
+        ),
+        _refusedAs('redirects[0]', 'an origin'),
       );
     });
   });
@@ -687,36 +773,44 @@ void main() {
     final site = 'https://h.example:$digits';
     final readers = <String, (String, void Function())>{
       'a request origin': (
-        'request.origin',
+        'origin',
         () => decodeProposedRequest(
           _with(encodeProposedRequest(proposed), {'origin': site}),
         ),
       ),
       'a redirect rule\'s site': (
-        'redirects.to[0]',
-        () => decodeRedirectRule({
-          'rule': 'to',
-          'to': [site],
-        }),
+        'to[0]',
+        () => decodeRedirectRule(
+          JsonValue.parse({
+            'rule': 'to',
+            'to': [site],
+          }),
+        ),
       ),
       'a redirect rule\'s prefix': (
-        'redirects.under',
-        () => decodeRedirectRule({
-          'rule': 'stayUnder',
-          'under': {'origin': site, 'pathPrefix': '/'},
-        }),
+        'under.origin',
+        () => decodeRedirectRule(
+          JsonValue.parse({
+            'rule': 'stayUnder',
+            'under': {'origin': site, 'pathPrefix': '/'},
+          }),
+        ),
       ),
       'a recorded redirect': (
-        'webResponse.redirects[0]',
-        () => decodeWebResponse({
-          'outcome': 'successful',
-          'status': 200,
-          'redirects': [site],
-        }),
+        'redirects[0]',
+        () => decodeWebResponse(
+          JsonValue.parse({
+            'outcome': 'successful',
+            'status': 200,
+            'redirects': [site],
+          }),
+        ),
       ),
       'a hop site': (
-        'notFollowed.to',
-        () => decodeRedirectNotFollowed({'why': 'otherOrigin', 'to': site}),
+        'to',
+        () => decodeRedirectNotFollowed(
+          JsonValue.parse({'why': 'otherOrigin', 'to': site}),
+        ),
       ),
     };
     for (final MapEntry(key: what, value: (field, read)) in readers.entries) {
@@ -725,7 +819,11 @@ void main() {
           read,
           throwsA(
             isA<FormatException>()
-                .having((e) => e.message, 'message', startsWith('$field: '))
+                .having(
+                  (e) => e.message,
+                  'message',
+                  startsWith('`$field` is not '),
+                )
                 .having((e) => e.source, 'source', isNull)
                 .having((e) => e.toString(), 'text', isNot(contains(digits))),
           ),
@@ -745,21 +843,31 @@ void main() {
       'an unexpected key': () => decodeProposedRequest(
         _with(encodeProposedRequest(proposed), {secret: 1}),
       ),
-      'a method': () => decodeMethod(secret),
-      'a media type': () => decodeContentType('text/$secret\n'),
-      'a body to keep': () => decodeBodyToKeep(secret),
-      'a redirect rule': () => decodeRedirectRule({'rule': secret}),
-      'a body kind': () => decodeResponseBody({'kind': secret}),
-      'base64': () => decodeResponseBody({'kind': 'bytes', 'base64': secret}),
-      'a recorded redirect': () => decodeWebResponse({
-        'outcome': 'successful',
-        'status': 200,
-        'redirects': [signed],
-      }),
-      'an outcome': () => decodeWebResponse({'outcome': secret, 'status': 1}),
-      'a reason': () => decodeRedirectNotFollowed({'why': secret}),
-      'a hop site': () =>
-          decodeRedirectNotFollowed({'why': 'otherOrigin', 'to': signed}),
+      'a method': () => decodeMethod(JsonValue.parse(secret)),
+      'a media type': () =>
+          decodeContentType(JsonValue.parse('text/$secret\n')),
+      'a body to keep': () => decodeBodyToKeep(JsonValue.parse(secret)),
+      'a redirect rule': () =>
+          decodeRedirectRule(JsonValue.parse({'rule': secret})),
+      'a body kind': () =>
+          decodeResponseBody(JsonValue.parse({'kind': secret})),
+      'base64': () => decodeResponseBody(
+        JsonValue.parse({'kind': 'bytes', 'base64': secret}),
+      ),
+      'a recorded redirect': () => decodeWebResponse(
+        JsonValue.parse({
+          'outcome': 'successful',
+          'status': 200,
+          'redirects': [signed],
+        }),
+      ),
+      'an outcome': () =>
+          decodeWebResponse(JsonValue.parse({'outcome': secret, 'status': 1})),
+      'a reason': () =>
+          decodeRedirectNotFollowed(JsonValue.parse({'why': secret})),
+      'a hop site': () => decodeRedirectNotFollowed(
+        JsonValue.parse({'why': 'otherOrigin', 'to': signed}),
+      ),
       'a grant that does not cover': () => decodeGrantedRequest(
         _with(granted, {
           'redirects': encodeRedirectRule(
@@ -794,17 +902,23 @@ void main() {
       'a path': () => decodeProposedRequest(
         _with(encodeProposedRequest(proposed), {'path': '/x/$secret#'}),
       ),
-      "a redirect rule's prefix": () => decodeRedirectRule({
-        'rule': 'stayUnder',
-        'under': {'origin': signed, 'pathPrefix': '/'},
-      }),
-      "a redirect rule's unexpected key": () => decodeRedirectRule({
-        'rule': 'stayUnder',
-        'under': {'origin': 'https://a.example', 'pathPrefix': '/', signed: 1},
-      }),
+      "a redirect rule's prefix": () => decodeRedirectRule(
+        JsonValue.parse({
+          'rule': 'stayUnder',
+          'under': {'origin': signed, 'pathPrefix': '/'},
+        }),
+      ),
+      "a redirect rule's unexpected key": () => decodeRedirectRule(
+        JsonValue.parse({
+          'rule': 'stayUnder',
+          'under': {
+            'origin': 'https://a.example',
+            'pathPrefix': '/',
+            signed: 1,
+          },
+        }),
+      ),
     };
-    // Parsed with SignIn.parse, not decodeSignIn, so the refusal says what
-    // was wrong rather than "not readable".
     test('a sign-in', () {
       expect(
         () => decodeProposedRequest(
@@ -812,11 +926,7 @@ void main() {
         ),
         throwsA(
           isA<FormatException>()
-              .having(
-                (e) => e.message,
-                'message',
-                'request.signIn: not a sign-in',
-              )
+              .having((e) => e.message, 'message', '`signIn` is not a sign-in')
               .having((e) => e.toString(), 'text', isNot(contains(secret)))
               .having((e) => e.source, 'source', isNull),
         ),

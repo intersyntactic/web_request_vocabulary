@@ -2,263 +2,445 @@ import 'dart:io';
 
 import 'package:analyzer/dart/analysis/utilities.dart';
 import 'package:analyzer/dart/ast/ast.dart';
+import 'package:analyzer/dart/ast/token.dart';
 import 'package:analyzer/dart/ast/visitor.dart';
 import 'package:test/test.dart';
 
-/// The exceptions a refusal can be built as: `FormatException`, and
-/// wire.dart's own `_Refusal`, which extends it.
-const _refusalTypes = {'FormatException', '_Refusal'};
-
-/// Every place [source] builds or tears off a `FormatException` or a
-/// `_Refusal`, as the name of the function declaration it sits in ('' at
-/// top level).
+/// The names of the declarations in [source] that build or tear off a
+/// `FormatException`, one entry per site.
 ///
-/// Read from the parse tree, so a comment or a string can't count, and a
-/// call, `new`, `const` and a `.new` tear-off all do. A `catch` clause's
-/// `on FormatException`, an `extends FormatException` and the `_Refusal`
-/// constructor's own declaration build nothing and aren't counted.
-List<String> formatExceptionSites(String source) {
-  final sites = _Sites();
-  parseString(content: source, throwIfDiagnostics: false).unit.accept(sites);
-  return sites.found;
+/// Read from the unresolved parse tree, so a comment or a string can't
+/// count. A call (prefixed or not) and a `.new` tear-off hold the class
+/// name as an identifier; `new` and `const` name it as a type. A `catch`
+/// clause's `on FormatException` builds nothing.
+List<String> formatExceptionBuilders(String source) {
+  final found = <String>[];
+  _parse(source).accept(_BuilderFinder(found));
+  return found;
 }
 
-class _Sites extends RecursiveAstVisitor<void> {
-  final found = <String>[];
+final class _BuilderFinder extends RecursiveAstVisitor<void> {
+  _BuilderFinder(this.found);
 
-  void _record(AstNode node) => found.add(
-    node.thisOrAncestorOfType<FunctionDeclaration>()?.name.lexeme ?? '',
-  );
+  final List<String> found;
 
-  @override
-  void visitMethodInvocation(MethodInvocation node) {
-    // A call `FormatException(...)`, prefixed or not, parses unresolved as
-    // an invocation of that name.
-    if (_refusalTypes.contains(node.methodName.name)) _record(node);
-    super.visitMethodInvocation(node);
-  }
+  void _record(AstNode node) =>
+      found.add(switch (node.thisOrAncestorOfType<FunctionDeclaration>()) {
+        final FunctionDeclaration f => f.name.lexeme,
+        null => '<outside a function>',
+      });
 
   @override
-  void visitPrefixedIdentifier(PrefixedIdentifier node) {
-    // A tear-off `FormatException.new` parses unresolved as this.
-    if (_refusalTypes.contains(node.prefix.name) &&
-        node.identifier.name == 'new') {
-      _record(node);
-    }
-    super.visitPrefixedIdentifier(node);
-  }
-
-  @override
-  void visitPropertyAccess(PropertyAccess node) {
-    // A prefixed tear-off `core.FormatException.new` parses unresolved as
-    // `.new` on the identifier `core.FormatException`.
-    if (node.target case PrefixedIdentifier(:final identifier)
-        when _refusalTypes.contains(identifier.name) &&
-            node.propertyName.name == 'new') {
-      _record(node);
-    }
-    super.visitPropertyAccess(node);
+  void visitSimpleIdentifier(SimpleIdentifier node) {
+    // A `catch` clause's type and a `[Name]` doc reference build nothing.
+    final builds = switch (node.parent) {
+      CommentReference() => false,
+      NamedType() => false,
+      _ => true,
+    };
+    if (node.name == 'FormatException' && builds) _record(node);
+    super.visitSimpleIdentifier(node);
   }
 
   @override
   void visitInstanceCreationExpression(InstanceCreationExpression node) {
-    // `new` and `const` name the class as a type, not an identifier.
-    if (_refusalTypes.contains(node.constructorName.type.name.lexeme)) {
+    final type = node.constructorName.type;
+    // Unresolved, `const FormatException.x(...)` reads the class as an
+    // import prefix, so the prefix is checked too.
+    if (type.name.lexeme == 'FormatException' ||
+        type.importPrefix?.name.lexeme == 'FormatException') {
       _record(node);
     }
     super.visitInstanceCreationExpression(node);
   }
 }
 
-/// Counts the calls to `_refused`.
-class _RefusedCalls extends RecursiveAstVisitor<void> {
-  var count = 0;
+/// [source] parsed, or a failure: a file that does not parse would
+/// otherwise be scanned as if it held nothing.
+CompilationUnit _parse(String source) =>
+    parseString(content: source, throwIfDiagnostics: true).unit;
+
+/// The checked_json calls that take a refusal's phrase as a `String`, and
+/// that phrase's position among their positional arguments.
+const _wantedAt = {'asParsed': 1, 'at': 1, 'parsed': 2, 'parsedOrNull': 2};
+
+/// The boundary's functions, where the phrase may be `wanted.phrase`.
+const _boundary = {'readOrRefuse', 'parsedOrRefuse'};
+
+/// Whether [expression] is a plain string literal, adjacent pieces
+/// included.
+bool _isLiteral(AstNode argument) => switch (argument) {
+  SimpleStringLiteral() => true,
+  AdjacentStrings(:final strings) => strings.every(
+    (s) => s is SimpleStringLiteral,
+  ),
+  _ => false,
+};
+
+/// Every call in [source] that hands a refusal a phrase that is not a
+/// plain string literal, or a `JsonFieldException.at` whose path is not a
+/// value's own (`x.path`, or the `where` a `decodedFields` read gives), as
+/// its source text. Inside the boundary's own functions the phrase may be
+/// its `wanted` parameter's `phrase`.
+List<String> refusalArgumentsNotChosenByCode(String source) {
+  final found = <String>[];
+  _parse(source).accept(_WantedFinder(found));
+  return found;
+}
+
+final class _WantedFinder extends RecursiveAstVisitor<void> {
+  _WantedFinder(this.found);
+
+  final List<String> found;
 
   @override
   void visitMethodInvocation(MethodInvocation node) {
-    if (node.methodName.name == '_refused') count++;
+    final position = _wantedAt[node.methodName.name];
+    if (position != null) {
+      _check(node, node.methodName.name, node.argumentList.arguments, position);
+    }
     super.visitMethodInvocation(node);
+  }
+
+  // Unresolved, `new JsonFieldException.at(...)` and `const ...` read the
+  // class as an import prefix and `at` as the type.
+  @override
+  void visitInstanceCreationExpression(InstanceCreationExpression node) {
+    final type = node.constructorName.type;
+    if (type.importPrefix?.name.lexeme == 'JsonFieldException' &&
+        type.name.lexeme == 'at') {
+      _check(node, 'at', node.argumentList.arguments, _wantedAt['at']!);
+    }
+    super.visitInstanceCreationExpression(node);
+  }
+
+  void _check(
+    AstNode node,
+    String name,
+    List<AstNode> arguments,
+    int position,
+  ) {
+    final enclosing = node
+        .thisOrAncestorOfType<FunctionDeclaration>()
+        ?.name
+        .lexeme;
+    final ok =
+        arguments.length > position &&
+        (_isLiteral(arguments[position]) ||
+            switch (arguments[position]) {
+              PrefixedIdentifier(
+                prefix: SimpleIdentifier(name: 'wanted'),
+                identifier: SimpleIdentifier(name: 'phrase'),
+              ) =>
+                _boundary.contains(enclosing),
+              _ => false,
+            });
+    // The path a refusal names is a value's own, never one extended
+    // with a key the code was handed.
+    final pathOk =
+        name != 'at' ||
+        switch (arguments.firstOrNull) {
+          PrefixedIdentifier(
+            prefix: SimpleIdentifier(),
+            identifier: SimpleIdentifier(name: 'path'),
+          ) =>
+            true,
+          SimpleIdentifier(name: 'where') => true,
+          _ => false,
+        };
+    if (!ok || !pathOk) found.add(node.toSource());
   }
 }
 
-/// Whether [body] is `=> _readAt(…)` and nothing else.
-bool _isReadAtCall(FunctionBody body) => switch (body) {
+/// Every `throw` in [source] that throws anything but a
+/// `JsonFieldException.at(...)`, as its source text. readOrRefuse lets an
+/// Error out with its stack, which is safe only while nothing in lib/ throws
+/// one built from its input.
+List<String> throwsOtherThanRefusals(String source) {
+  final found = <String>[];
+  _parse(source).accept(_ThrowFinder(found));
+  return found;
+}
+
+final class _ThrowFinder extends RecursiveAstVisitor<void> {
+  _ThrowFinder(this.found);
+
+  final List<String> found;
+
+  @override
+  void visitThrowExpression(ThrowExpression node) {
+    final isRefusal = switch (node.expression) {
+      MethodInvocation(
+        target: SimpleIdentifier(name: 'JsonFieldException'),
+        methodName: SimpleIdentifier(name: 'at'),
+      ) =>
+        true,
+      InstanceCreationExpression(
+        constructorName: ConstructorName(
+          type: NamedType(
+            importPrefix: ImportPrefixReference(
+              name: Token(lexeme: 'JsonFieldException'),
+            ),
+            name: Token(lexeme: 'at'),
+          ),
+        ),
+      ) =>
+        true,
+      _ => false,
+    };
+    if (!isRefusal) found.add(node.toSource());
+    super.visitThrowExpression(node);
+  }
+}
+
+/// The public readers in [source], each top-level `decode*` function and
+/// each `fromJson` constructor (as `Type.fromJson`), whose body is not
+/// exactly a call to `readOrRefuse(json, ...)` or `parsedOrRefuse(json,
+/// ...)`, the boundary that keeps an exception from below this package
+/// from leaving a reader with its input.
+///
+/// Also every reader it examined, so a scan that found none can't pass.
+({List<String> examined, List<String> outside}) decodersOutsideTheBoundary(
+  String source,
+) {
+  final unit = _parse(source);
+  final readers = <(String, FunctionBody)>[
+    for (final declaration in unit.declarations)
+      if (declaration is FunctionDeclaration &&
+          declaration.name.lexeme.startsWith('decode'))
+        (declaration.name.lexeme, declaration.functionExpression.body)
+      else if (declaration is ClassDeclaration)
+        for (final member
+            in declaration.body.members.whereType<ConstructorDeclaration>())
+          if (member.name?.lexeme == 'fromJson')
+            ('${declaration.namePart.typeName.lexeme}.fromJson', member.body),
+  ];
+  return (
+    examined: [for (final (name, _) in readers) name],
+    outside: [
+      for (final (name, body) in readers)
+        if (!_readsThroughTheBoundary(body)) name,
+    ],
+  );
+}
+
+bool _readsThroughTheBoundary(FunctionBody body) => switch (body) {
   ExpressionFunctionBody(
-    expression: MethodInvocation(methodName: SimpleIdentifier(name: '_readAt')),
+    expression: MethodInvocation(
+      target: null,
+      methodName: SimpleIdentifier(name: 'readOrRefuse' || 'parsedOrRefuse'),
+      argumentList: ArgumentList(
+        arguments: [SimpleIdentifier(name: 'json'), _, _],
+      ),
+    ),
   ) =>
     true,
   _ => false,
 };
 
-/// Each public `decode…` function in [source] whose whole body is not one
-/// `_readAt(…)` call, by name.
-List<String> decodersOutsideTheBoundary(String source) => [
-  for (final declaration in parseString(
-    content: source,
-    throwIfDiagnostics: false,
-  ).unit.declarations.whereType<FunctionDeclaration>())
-    if (declaration.name.lexeme.startsWith('decode') &&
-        !_isReadAtCall(declaration.functionExpression.body))
-      declaration.name.lexeme,
-];
-
-/// Every way [source] could put a value into a refusal's message: an
-/// interpolation of anything but the field path (`field`) or a list
-/// position (`i`), outside `_refused`'s own body, and a `_refused` call
-/// whose description is not a plain literal. Each as its source text.
-List<String> leakyMessageParts(String source) {
-  final found = _LeakyParts();
-  parseString(content: source, throwIfDiagnostics: false).unit.accept(found);
-  return found.found;
-}
-
-class _LeakyParts extends RecursiveAstVisitor<void> {
-  final found = <String>[];
-
-  @override
-  void visitInterpolationExpression(InterpolationExpression node) {
-    final inRefused =
-        node.thisOrAncestorOfType<FunctionDeclaration>()?.name.lexeme ==
-        '_refused';
-    final allowed = inRefused ? const {'field', 'what'} : const {'field', 'i'};
-    final expression = node.expression;
-    if (expression is! SimpleIdentifier || !allowed.contains(expression.name)) {
-      found.add(node.toSource());
-    }
-    super.visitInterpolationExpression(node);
-  }
-
-  @override
-  void visitMethodInvocation(MethodInvocation node) {
-    if (node.methodName.name == '_refused') {
-      final arguments = node.argumentList.arguments;
-      // The field path is the `field` parameter itself, or a string whose
-      // interpolations the visitor above already holds to field and i.
-      final fieldIsPath = switch (arguments.firstOrNull) {
-        SimpleIdentifier(name: 'field') ||
-        SimpleStringLiteral() ||
-        StringInterpolation() => true,
-        _ => false,
-      };
-      // The description is a plain literal, adjacent pieces included.
-      final whatIsLiteral = switch (arguments.lastOrNull) {
-        SimpleStringLiteral() => true,
-        AdjacentStrings(:final strings) => strings.every(
-          (s) => s is SimpleStringLiteral,
-        ),
-        _ => false,
-      };
-      if (arguments.length != 2 || !fieldIsPath || !whatIsLiteral) {
-        found.add(node.toSource());
-      }
-    }
-    super.visitMethodInvocation(node);
-  }
+/// Every Dart file under lib/, failing when wire.dart is not among them,
+/// so a scan of lib/ can't pass on finding nothing.
+List<File> _libFiles() {
+  final files = [
+    for (final f in Directory('lib').listSync(recursive: true))
+      if (f is File && f.path.endsWith('.dart')) f,
+  ];
+  expect(
+    files.map((f) => f.uri.pathSegments.last),
+    containsAll([
+      'wire.dart',
+      'refusal_boundary.dart',
+      'creation_reading.dart',
+    ]),
+    reason: 'a scan of lib/ that saw none of its files would pass on nothing',
+  );
+  return files;
 }
 
 void main() {
-  test('every way of building one is counted, a catch clause is not', () {
+  test('nothing in lib/ builds a FormatException', () {
+    expect([
+      for (final file in _libFiles())
+        ...formatExceptionBuilders(file.readAsStringSync()),
+    ], isEmpty);
+  });
+
+  test('the finder counts every way of building one, and no catch', () {
     expect(
-      formatExceptionSites('''
-import 'dart:core' as core;
-// FormatException( in a comment
-final s = 'FormatException(';
-void a() => throw FormatException('x');
-void b() => throw new FormatException('x');
-void c() => throw const FormatException('x');
-final d = FormatException.new;
-void e() {
-  try {} on FormatException {}
-}
-void f() => throw core.FormatException('x');
-void g() => throw const core.FormatException('x');
-final h = core.FormatException.new;
-'''),
-      ['a', 'b', 'c', '', 'f', 'g', ''],
+      formatExceptionBuilders('''
+        import 'dart:core' as core;
+        f() => FormatException('a');
+        g() => new FormatException('b');
+        h() => const FormatException('c');
+        var top = FormatException('d');
+        final t = FormatException.new;
+        p() => core.FormatException('e');
+        pn() => new core.FormatException('e');
+        pc() => const core.FormatException('e');
+        // FormatException( in a comment
+        final s = 'FormatException(';
+        r() {
+          try {} on FormatException {}
+        }
+        /// Not a [FormatException] site.
+        v() => 1;
+      '''),
+      [
+        'f',
+        'g',
+        'h',
+        '<outside a function>',
+        '<outside a function>',
+        'p',
+        'pn',
+        'pc',
+      ],
     );
   });
 
-  test('every way a value could reach a message is found', () {
+  test(
+    'a phrase that is not a literal, or a path not a value\'s, is found',
+    () {
+      expect(
+        refusalArgumentsNotChosenByCode(r'''
+        T readOrRefuse<T>(JsonValue json, Kind wanted, T Function() read) =>
+            throw JsonFieldException.at(json.path, wanted.phrase);
+        T parsedOrRefuse<T>(JsonValue json, Kind wanted) =>
+            json.asParsed(Origin.parse, wanted.phrase);
+        void ok(JsonValue json, JsonValue site, RecordingJsonReader r) {
+          json.asParsed(Origin.parse, 'two ' 'parts');
+          JsonFieldException.at(json.path, 'plain');
+          JsonFieldException.at(site.path, 'plain');
+          JsonFieldException.at(where, 'plain');
+          r.parsed('k', Origin.parse, 'plain');
+          r.parsedOrNull('k', Origin.parse, 'plain');
+        }
+        void bad(JsonValue json, String raw, Kind wanted, RecordingJsonReader r) {
+          json.asParsed(Origin.parse, raw);
+          json.asParsed(Origin.parse, 'not $raw');
+          json.asParsed(Origin.parse, wanted.phrase);
+          JsonFieldException.at(json.path, raw);
+          JsonFieldException.at(json.path);
+          JsonFieldException.at(json.path.named(raw), 'plain');
+          JsonFieldException.at(other, 'plain');
+          r.parsed('k', Origin.parse, raw);
+        }
+      '''),
+        unorderedEquals([
+          'json.asParsed(Origin.parse, raw)',
+          "json.asParsed(Origin.parse, 'not \$raw')",
+          'json.asParsed(Origin.parse, wanted.phrase)',
+          'JsonFieldException.at(json.path, raw)',
+          'JsonFieldException.at(json.path)',
+          "JsonFieldException.at(json.path.named(raw), 'plain')",
+          "JsonFieldException.at(other, 'plain')",
+          "r.parsed('k', Origin.parse, raw)",
+        ]),
+      );
+    },
+  );
+
+  test('lib/ throws nothing but a JsonFieldException', () {
+    expect([
+      for (final file in _libFiles())
+        ...throwsOtherThanRefusals(file.readAsStringSync()),
+    ], isEmpty);
+  });
+
+  test('the throw finder knows a refusal from anything else', () {
     expect(
-      leakyMessageParts(r'''
-Never _refused(String field, String what) =>
-    throw FormatException('$field: $what');
-void ok(String field, int i) {
-  _refused('$field.x[$i]', 'plain');
-  _refused(field, 'two ' 'parts');
-}
-void bad(String field, String raw, String what) {
-  _refused(field, 'not $raw');
-  _refused(field, what);
-  _refused('$raw', 'plain');
-  _refused(field, 'a ' 'b $raw');
-  final s = 'echo ${raw.length}';
-  _refused(raw, 'not a method');
-  _refused(raw.toString(), 'plain');
-}
-'''),
-      unorderedEquals([
-        r'$raw',
-        "_refused(field, 'not \$raw')",
-        '_refused(field, what)',
-        r'$raw',
-        r'$raw',
-        "_refused(field, 'a ' 'b \$raw')",
-        r'${raw.length}',
-        "_refused(raw, 'not a method')",
-        "_refused(raw.toString(), 'plain')",
-      ]),
+      throwsOtherThanRefusals(r'''
+        f(JsonValue json) => throw JsonFieldException.at(json.path, 'a');
+        g(JsonValue json) => throw new JsonFieldException.at(json.path, 'b');
+        h(String raw) => throw ArgumentError.value(raw);
+        i(String raw) => throw FormatException(raw);
+        j() => throw StateError('x');
+        k() { try {} on FormatException { rethrow; } }
+      '''),
+      [
+        'throw ArgumentError.value(raw)',
+        'throw FormatException(raw)',
+        "throw StateError('x')",
+      ],
     );
   });
 
-  test('wire.dart puts no value into a refusal message', () {
+  test('a refusal built with new or const is inspected too', () {
     expect(
-      leakyMessageParts(File('lib/src/wire.dart').readAsStringSync()),
-      isEmpty,
-      reason:
-          'a message holds only the field path, list positions and a '
-          'literal description',
+      refusalArgumentsNotChosenByCode(r'''
+        void bad(JsonValue json, String raw) {
+          throw new JsonFieldException.at(json.path, raw);
+        }
+        void ok(JsonValue json) {
+          throw new JsonFieldException.at(json.path, 'plain');
+        }
+      '''),
+      ['new JsonFieldException.at(json.path, raw)'],
     );
   });
 
-  test('wire.dart builds a FormatException only in _refused, once', () {
-    expect(
-      formatExceptionSites(File('lib/src/wire.dart').readAsStringSync()),
-      ['_refused'],
-      reason:
-          'every refusal goes through _refused, which is never handed the '
-          'refused value',
-    );
+  test('every refusal in lib/ is handed a value\'s path and a literal '
+      'phrase', () {
+    expect([
+      for (final file in _libFiles())
+        ...refusalArgumentsNotChosenByCode(file.readAsStringSync()),
+    ], isEmpty);
   });
 
   test('a decoder outside the boundary is found', () {
-    expect(
-      decodersOutsideTheBoundary('''
-T _readAt<T>(String field, T Function() read) => read();
-int decodeInside(Object? json, [String field = 'x']) => _readAt(field, () => 1);
-int decodeBlock(Object? json) { return 1; }
-int decodeArrow(Object? json) => 1;
-int _decodePrivate(Object? json) => 1;
-'''),
-      ['decodeBlock', 'decodeArrow'],
-      reason: 'a private helper is not a public decoder',
-    );
+    final (:examined, :outside) = decodersOutsideTheBoundary('''
+        Origin decodeA(JsonValue json) =>
+            parsedOrRefuse(json, Origin.parse, 'a');
+        Origin decodeB(JsonValue json) => json.asParsed(Origin.parse, 'b');
+        Origin decodeC(JsonValue json) {
+          return readOrRefuse(json, 'c', () => 1);
+        }
+        Origin decodeD(JsonValue json) =>
+            readOrRefuse(other, 'd', () => 1);
+        Origin decodeE(JsonValue json) =>
+            x.readOrRefuse(json, 'e', () => 1);
+        Origin decodeF(JsonValue json) => readOrRefuse(json, 'f', () => 1);
+        Object? encodeA(Origin o) => o;
+        class Rule {
+          factory Rule.fromJson(JsonValue json) =>
+              readOrRefuse(json, 'g', () => Rule._());
+          factory Rule.other(JsonValue json) => Rule._();
+        }
+        class Loose {
+          factory Loose.fromJson(JsonValue json) => Loose._();
+        }
+      ''');
+    expect(examined, [
+      'decodeA',
+      'decodeB',
+      'decodeC',
+      'decodeD',
+      'decodeE',
+      'decodeF',
+      'Rule.fromJson',
+      'Loose.fromJson',
+    ]);
+    expect(outside, [
+      'decodeB',
+      'decodeC',
+      'decodeD',
+      'decodeE',
+      'Loose.fromJson',
+    ]);
   });
 
-  test('the guards on wire.dart read what they guard', () {
-    // Each guard above passes on an empty answer, which an empty file, a
-    // syntax error or decoders moved into a class would also give. So
-    // check they saw the file: its public decoders by name, and the
-    // refusals they check.
-    final unit = parseString(
-      content: File('lib/src/wire.dart').readAsStringSync(),
-    ).unit;
+  test('every public reader in lib/ reads through the boundary', () {
+    final examined = <String>[];
+    final outside = <String>[];
+    for (final file in _libFiles()) {
+      final found = decodersOutsideTheBoundary(file.readAsStringSync());
+      examined.addAll(found.examined);
+      outside.addAll(found.outside);
+    }
     expect(
-      {
-        for (final d in unit.declarations.whereType<FunctionDeclaration>())
-          if (d.name.lexeme.startsWith('decode')) d.name.lexeme,
-      },
-      {
+      examined,
+      unorderedEquals([
+        'CreationReadingRule.fromJson',
         'decodeMethod',
         'decodeContentType',
         'decodeRequestBody',
@@ -271,20 +453,8 @@ int _decodePrivate(Object? json) => 1;
         'decodeResponseBody',
         'decodeWebResponse',
         'decodeRedirectNotFollowed',
-      },
+      ]),
     );
-    final refusals = _RefusedCalls();
-    unit.accept(refusals);
-    expect(refusals.count, greaterThanOrEqualTo(20));
-  });
-
-  test('every public decoder in wire.dart reads through _readAt', () {
-    expect(
-      decodersOutsideTheBoundary(File('lib/src/wire.dart').readAsStringSync()),
-      isEmpty,
-      reason:
-          'a FormatException from below this package can repeat its input, '
-          'and _readAt is what keeps it from leaving',
-    );
+    expect(outside, isEmpty);
   });
 }

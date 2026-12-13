@@ -1,104 +1,35 @@
 import 'dart:convert';
-import 'dart:typed_data';
 
 import 'package:checked_json/checked_json.dart';
 import 'package:is_sign_in_vocabulary/is_sign_in_vocabulary.dart';
 import 'package:is_web_address_vocabulary/is_web_address_vocabulary.dart';
 
+import 'refusal_boundary.dart';
 import 'web.dart';
 
-/// Refuses [field] as [what]. Every decode refusal goes through here, and
-/// it is never given the refused value: a value can be a signed address
-/// carrying a token, a key can be any text a sender chose, and an
-/// exception's message ends up in logs with readers the logbook doesn't
-/// have. [field] is the label a public decoder's caller passed, a name its
-/// own code writes such as `entry.request`, extended only with this file's
-/// key names and list positions. A caller must never pass data as that
-/// label: it is repeated in the message.
-Never _refused(String field, String what) => throw _Refusal('$field: $what');
-
-/// A refusal made by [_refused], so [_readAt] can tell it from a
-/// [FormatException] thrown below this package.
-final class _Refusal extends FormatException {
-  const _Refusal(super.message);
-}
-
-/// What [read] returns. A [FormatException] from below this package (the
-/// SDK's [Uri], another vocabulary's parser) can repeat the input it read,
-/// so every one [read] lets out leaves as a refusal of [field] instead.
-/// Every public decoder reads through here, which is what guarantees it;
-/// each call into another package's decoder does too, so the refusal names
-/// the field that failed.
-T _readAt<T>(String field, T Function() read) {
-  try {
-    return read();
-  } on _Refusal {
-    rethrow;
-  } on FormatException {
-    _refused(field, 'not readable');
-  }
-}
-
-/// [json] as a [JsonObject] holding no key but [keys].
-JsonObject _object(Object? json, String field, Set<String> keys) {
-  final map = JsonObject.parse(json) ?? _refused(field, 'not an object');
-  if (!keys.containsAll(map.keys)) {
-    _refused(field, 'carries a key not expected here');
-  }
-  return map;
-}
-
-/// [json] as a [String].
-String _string(Object? json, String field) => switch (json) {
-  final String s => s,
-  _ => _refused(field, 'not a string'),
-};
-
-/// [json] as a [String], null when absent or null.
-String? _optionalString(Object? json, String field) => switch (json) {
-  null => null,
-  final String s => s,
-  _ => _refused(field, 'not a string'),
-};
-
-/// [json] as base64-decoded bytes.
-Uint8List _base64(Object? json, String field) {
-  final raw = _string(json, field);
-  try {
-    return base64Decode(raw);
-  } on FormatException {
-    _refused(field, 'not base64');
-  }
-}
-
-/// [json] as an [int].
-int _int(Object? json, String field) => switch (json) {
-  final int n => n,
-  _ => _refused(field, 'not an int'),
-};
+// Every public decoder takes a [JsonValue] and reads it through
+// readOrRefuse, so a refusal is a JsonFieldException naming the field by
+// its path from where the caller's read began, and never what it held.
+// That path holds every key the caller's own reads named, so a caller
+// reads to a decoder's input with keys its code writes, and an object
+// keyed by the sender with decodedFields, which names fields by position.
 
 // Method
 
 Object? encodeMethod(Method method) => method.name;
 
-Method decodeMethod(Object? json, [String field = 'method']) =>
-    _readAt(field, () {
-      final raw = _string(json, field);
-      return Method.values.where((m) => m.name == raw).firstOrNull ??
-          _refused(field, 'not a method');
-    });
+Method decodeMethod(JsonValue json) => parsedOrRefuse(
+  json,
+  (s) => Method.values.asNameMap()[s],
+  DecodedValueKind.method,
+);
 
 // ContentType
 
 Object? encodeContentType(ContentType type) => type.value;
 
-ContentType decodeContentType(Object? json, [String field = 'contentType']) =>
-    _readAt(
-      field,
-      () =>
-          ContentType.parse(_string(json, field)) ??
-          _refused(field, 'not a media type'),
-    );
+ContentType decodeContentType(JsonValue json) =>
+    parsedOrRefuse(json, ContentType.parse, DecodedValueKind.contentType);
 
 // RequestBody
 
@@ -107,18 +38,18 @@ Object? encodeRequestBody(RequestBody body) => {
   'contentType': encodeContentType(body.contentType),
 };
 
-RequestBody decodeRequestBody(Object? json, [String field = 'body']) =>
-    _readAt(field, () {
-      final map = _object(json, field, const {'text', 'contentType'});
-      return RequestBody(
-        _string(map['text'], '$field.text'),
-        decodeContentType(map['contentType'], '$field.contentType'),
-      );
-    });
+RequestBody decodeRequestBody(JsonValue json) => readOrRefuse(
+  json,
+  DecodedValueKind.requestBody,
+  () => json.asObject().strictly(
+    (r) => RequestBody(
+      r.string('text'),
+      decodeContentType(r.value('contentType')),
+    ),
+  ),
+);
 
 // ProposedRequest
-
-const _proposedKeys = {'origin', 'method', 'path', 'signIn', 'body', 'keep'};
 
 Object? encodeProposedRequest(ProposedRequest request) => _proposedMap(request);
 
@@ -131,15 +62,13 @@ Map<String, Object?> _proposedMap(ProposedRequest request) => {
   if (request.keep != BodyToKeep.none) 'keep': encodeBodyToKeep(request.keep),
 };
 
-/// A proposal read back. Any key it doesn't name is refused, a grant's
-/// `redirects` included: only the airlock grants, so a proposal claiming a
-/// grant is forged.
-ProposedRequest decodeProposedRequest(
-  Object? json, [
-  String field = 'request',
-]) => _readAt(
-  field,
-  () => _proposedFrom(_object(json, field, _proposedKeys), field),
+/// A proposal read back. Any field it doesn't read is refused, a grant's
+/// `redirects` and `keeps` included: only the airlock grants, so a
+/// proposal claiming a grant is forged.
+ProposedRequest decodeProposedRequest(JsonValue json) => readOrRefuse(
+  json,
+  DecodedValueKind.proposedRequest,
+  () => json.asObject().strictly(_proposedFrom),
 );
 
 // GrantedRequest
@@ -154,82 +83,85 @@ Object? encodeGrantedRequest(GrantedRequest request) => {
 /// proposed fields, a required `redirects` rule, which, when it stays
 /// under a prefix, covers the request itself, and a required `keeps` rule,
 /// which keeps JSON fields only of a request that keeps text.
-GrantedRequest decodeGrantedRequest(
-  Object? json, [
-  String field = 'request',
-]) => _readAt(field, () {
-  final map = _object(json, field, {..._proposedKeys, 'redirects', 'keeps'});
-  if (!map.containsKey('redirects')) {
-    _refused('$field.redirects', 'missing');
-  }
-  if (!map.containsKey('keeps')) _refused('$field.keeps', 'missing');
-  final redirects = decodeRedirectRule(map['redirects'], '$field.redirects');
-  final keeps = decodeResponseBodyRule(map['keeps'], '$field.keeps');
-  final proposed = _proposedFrom(map, field);
-  return GrantedRequest.under(proposed, redirects, keeps: keeps) ??
-      // Names the rule under() refused, for whoever reads the message.
-      (keeps.pairsWith(proposed.keep)
-          ? _refused('$field.redirects', 'cannot be granted to this request')
-          : _refused('$field.keeps', 'cannot be granted to this request'));
-});
+GrantedRequest decodeGrantedRequest(JsonValue json) => readOrRefuse(
+  json,
+  DecodedValueKind.grantedRequest,
+  () => json.asObject().strictly((r) {
+    final redirectsJson = r.value('redirects');
+    final keepsJson = r.value('keeps');
+    final redirects = decodeRedirectRule(redirectsJson);
+    final keeps = decodeResponseBodyRule(keepsJson);
+    final proposed = _proposedFrom(r);
+    if (GrantedRequest.under(proposed, redirects, keeps: keeps)
+        case final granted?) {
+      return granted;
+    }
+    // Names the rule under() refused, for whoever reads the message.
+    if (keeps.pairsWith(proposed.keep)) {
+      throw JsonFieldException.at(
+        redirectsJson.path,
+        'a rule this request can be granted under',
+      );
+    }
+    throw JsonFieldException.at(
+      keepsJson.path,
+      'a rule this request can be granted under',
+    );
+  }),
+);
 
-ProposedRequest _proposedFrom(Map<String, Object?> map, String field) {
-  final origin = _readAt(
-    '$field.origin',
-    () => decodeOrigin(JsonValue.parse(map['origin'])),
-  );
-  final method = map.containsKey('method')
-      ? decodeMethod(map['method'], '$field.method')
-      : Method.get;
-  final path = map.containsKey('path')
-      ? _readAt(
-          '$field.path',
-          () => decodeWebPath(JsonValue.parse(map['path'])),
-        )
-      : WebPath.root;
-  final signIn = map['signIn'] == null
-      ? null
-      // Parsed here, not with decodeSignIn, so the refusal says what was
-      // wrong: _readAt would turn decodeSignIn's into "not readable".
-      : SignIn.parse(_string(map['signIn'], '$field.signIn')) ??
-            _refused('$field.signIn', 'not a sign-in');
-  final body = map['body'] == null
-      ? null
-      : decodeRequestBody(map['body'], '$field.body');
-  final keep = map.containsKey('keep')
-      ? decodeBodyToKeep(map['keep'], '$field.keep')
+/// The proposed fields [r] holds. `method`, `path` and `keep` may be
+/// absent; `signIn` and `body` may be absent or null.
+ProposedRequest _proposedFrom(RecordingJsonReader r) {
+  final origin = decodeOrigin(r.value('origin'));
+  final method = r.has('method') ? decodeMethod(r.value('method')) : Method.get;
+  final path = r.has('path') ? decodeWebPath(r.value('path')) : WebPath.root;
+  final signIn = r.parsedOrNull('signIn', SignIn.parse, 'a sign-in');
+  final bodyJson = r.valueOrNull('body');
+  final body = bodyJson == null ? null : decodeRequestBody(bodyJson);
+  final keep = r.has('keep')
+      ? decodeBodyToKeep(r.value('keep'))
       : BodyToKeep.none;
-  final changing = method.changing;
-  return switch ((changing, body)) {
-    (final ChangingMethod changing, _) => ProposedRequest.change(
-      origin,
-      method: changing,
-      path: path,
-      signIn: signIn,
-      body: body,
-      keep: keep,
-    ),
-    (null, null) => ProposedRequest.get(
-      origin,
-      path: path,
-      signIn: signIn,
-      keep: keep,
-    ),
-    (null, RequestBody()) => _refused('$field.body', 'not carried by a GET'),
-  };
+  switch (method.changing) {
+    case final changing?:
+      return ProposedRequest.change(
+        origin,
+        method: changing,
+        path: path,
+        signIn: signIn,
+        body: body,
+        keep: keep,
+      );
+    case null:
+      if (bodyJson != null) {
+        throw JsonFieldException.at(
+          bodyJson.path,
+          'absent, since a GET carries no body',
+        );
+      }
+      return ProposedRequest.get(
+        origin,
+        path: path,
+        signIn: signIn,
+        keep: keep,
+      );
+  }
 }
 
 // RedirectRule
 
+/// The `rule` marker of a [RedirectRule] on the wire.
+enum _RedirectRuleName { none, stayUnder, to, toAnyPublicSite }
+
 Object? encodeRedirectRule(RedirectRule rule) => switch (rule) {
-  FollowsNoRedirect() => {'rule': 'none'},
+  FollowsNoRedirect() => {'rule': _RedirectRuleName.none.name},
   RedirectsStayUnder(:final under) => {
-    'rule': 'stayUnder',
+    'rule': _RedirectRuleName.stayUnder.name,
     'under': encodeAddressPrefix(under),
   },
   // Sorted, so one set of sites has one encoding.
   RedirectsTo(:final sites) => {
-    'rule': 'to',
+    'rule': _RedirectRuleName.to.name,
     'to': [
       for (final site
           in sites.toList()
@@ -237,75 +169,62 @@ Object? encodeRedirectRule(RedirectRule rule) => switch (rule) {
         encodeOrigin(site.origin),
     ],
   },
-  RedirectsToAnyPublicSite() => {'rule': 'toAnyPublicSite'},
+  RedirectsToAnyPublicSite() => {
+    'rule': _RedirectRuleName.toAnyPublicSite.name,
+  },
 };
 
-RedirectRule decodeRedirectRule(Object? json, [String field = 'redirects']) =>
-    _readAt(field, () => _redirectRule(json, field));
-
-RedirectRule _redirectRule(Object? json, String field) {
-  final map = _object(json, field, const {'rule', 'under', 'to'});
-  // wire-ok: this is the wire; decodeX pairs with encodeX above
-  return switch (map['rule']) {
-    'none' when map.length == 1 => const FollowsNoRedirect(),
-    'stayUnder' when !map.containsKey('to') => RedirectsStayUnder(
-      _readAt(
-        '$field.under',
-        () => decodeAddressPrefix(JsonValue.parse(map['under'])),
+/// A redirect rule read back. A field its rule doesn't read is refused.
+RedirectRule decodeRedirectRule(JsonValue json) => readOrRefuse(
+  json,
+  DecodedValueKind.redirectRule,
+  () => json.asObject().strictly(
+    (r) => switch (r.oneOf('rule', _RedirectRuleName.values, (n) => n.name)) {
+      _RedirectRuleName.none => const FollowsNoRedirect(),
+      _RedirectRuleName.stayUnder => RedirectsStayUnder(
+        decodeAddressPrefix(r.value('under')),
       ),
-    ),
-    'to' when !map.containsKey('under') => _redirectsTo(map['to'], field),
-    'toAnyPublicSite' when map.length == 1 => const RedirectsToAnyPublicSite(),
-    'none' ||
-    'stayUnder' ||
-    'to' ||
-    'toAnyPublicSite' => _refused(field, 'carries a field its rule does not'),
-    _ => _refused(
-      '$field.rule',
-      'not "none", "stayUnder", "to" or "toAnyPublicSite"',
-    ),
-  };
-}
+      _RedirectRuleName.to => _redirectsTo(r.value('to')),
+      _RedirectRuleName.toAnyPublicSite => const RedirectsToAnyPublicSite(),
+    },
+  ),
+);
 
 /// The sites of a `to` rule: a non-empty list of https sites, none named
 /// twice, so one set of sites is read from one spelling of it.
-RedirectsTo _redirectsTo(Object? json, String field) {
-  final sites = switch (json) {
-    [] => _refused('$field.to', 'empty'),
-    final List<Object?> list => [
-      for (final (i, site) in list.indexed) _httpsSite(site, '$field.to[$i]'),
-    ],
-    _ => _refused('$field.to', 'not a list'),
-  };
-  if (sites.toSet().length != sites.length) {
-    _refused('$field.to', 'names a site twice');
+RedirectsTo _redirectsTo(JsonValue json) {
+  final sites = <HttpsOrigin>{};
+  for (final site in json.asList()) {
+    final https =
+        HttpsOrigin.of(decodeOrigin(site)) ??
+        (throw JsonFieldException.at(site.path, 'an https site'));
+    if (!sites.add(https)) {
+      throw JsonFieldException.at(site.path, 'a site not listed before');
+    }
   }
-  // Unreachable: the list is non-empty.
-  return RedirectsTo.of(sites) ?? _refused('$field.to', 'not readable');
+  return RedirectsTo.of(sites) ??
+      (throw JsonFieldException.at(json.path, 'a list of one site or more'));
 }
-
-/// One site of a `to` rule, refused at [field] when it is not https.
-HttpsOrigin _httpsSite(Object? json, String field) =>
-    HttpsOrigin.of(_readAt(field, () => decodeOrigin(JsonValue.parse(json)))) ??
-    _refused(field, 'not https');
 
 // BodyToKeep
 
 Object? encodeBodyToKeep(BodyToKeep keep) => keep.name;
 
-BodyToKeep decodeBodyToKeep(Object? json, [String field = 'keep']) =>
-    _readAt(field, () {
-      final raw = _string(json, field);
-      return BodyToKeep.values.where((k) => k.name == raw).firstOrNull ??
-          _refused(field, 'not a body to keep');
-    });
+BodyToKeep decodeBodyToKeep(JsonValue json) => parsedOrRefuse(
+  json,
+  (s) => BodyToKeep.values.asNameMap()[s],
+  DecodedValueKind.bodyToKeep,
+);
 
 // ResponseBodyRule
 
+/// The `rule` marker of a [ResponseBodyRule] on the wire.
+enum _BodyRuleName { wholeBody, jsonFields }
+
 Object? encodeResponseBodyRule(ResponseBodyRule rule) => switch (rule) {
-  KeepsWholeBody() => {'rule': 'wholeBody'},
+  KeepsWholeBody() => {'rule': _BodyRuleName.wholeBody.name},
   KeepsJsonFields(:final fields, :final keepsWhetherMorePages) => {
-    'rule': 'jsonFields',
+    'rule': _BodyRuleName.jsonFields.name,
     'fields': _encodeFields(fields),
     if (keepsWhetherMorePages) 'morePages': true,
   },
@@ -321,45 +240,58 @@ Map<String, Object?> _encodeFields(JsonFieldsToKeep fields) => {
     },
 };
 
-ResponseBodyRule decodeResponseBodyRule(
-  Object? json, [
-  String field = 'keeps',
-]) => _readAt(field, () {
-  final map = _object(json, field, const {'rule', 'fields', 'morePages'});
-  // wire-ok: this is the wire; decodeX pairs with encodeX above
-  return switch (map['rule']) {
-    'wholeBody' when map.length == 1 => const KeepsWholeBody(),
-    'jsonFields' => KeepsJsonFields(
-      _fields(map['fields'], '$field.fields'),
-      // Written only when true, so one rule has one encoding.
-      keepsWhetherMorePages: switch (map['morePages']) {
-        null when !map.containsKey('morePages') => false,
-        true => true,
-        _ => _refused('$field.morePages', 'not true'),
-      },
-    ),
-    'wholeBody' => _refused(field, 'carries a field its rule does not'),
-    _ => _refused('$field.rule', 'not "wholeBody" or "jsonFields"'),
-  };
-});
+/// A response body rule read back. A field its rule doesn't read is
+/// refused, and so is `morePages` written as anything but `true`.
+ResponseBodyRule decodeResponseBodyRule(JsonValue json) => readOrRefuse(
+  json,
+  DecodedValueKind.responseBodyRule,
+  () => json.asObject().strictly(
+    (r) => switch (r.oneOf('rule', _BodyRuleName.values, (n) => n.name)) {
+      _BodyRuleName.wholeBody => const KeepsWholeBody(),
+      _BodyRuleName.jsonFields => KeepsJsonFields(
+        _fields(r.value('fields')),
+        keepsWhetherMorePages: _keepsWhetherMorePages(r),
+      ),
+    },
+  ),
+);
 
-/// A non-empty object of names, each holding `true` or nested fields. A
-/// refusal names [field], the whole tree, and never a name inside it.
-JsonFieldsToKeep _fields(Object? json, String field) {
-  final map = JsonObject.parse(json) ?? _refused(field, 'not an object');
-  return JsonFieldsToKeep.of({
-        for (final MapEntry(:key, :value) in map.entries)
-          JsonFieldName.parse(key) ??
-              _refused(
-                field,
-                'names a field that is empty or holds "@"',
-              ): switch (JsonObject.parse(value)) {
-            final nested? => _fields(nested, field),
-            null when value == true => const KeptScalar(),
-            null => _refused(field, 'holds a value not true or an object'),
-          },
-      }) ??
-      _refused(field, 'empty');
+/// Whether [r]'s rule keeps the `@morePages` flag: written only when true,
+/// so one rule has one encoding.
+bool _keepsWhetherMorePages(RecordingJsonReader r) {
+  if (!r.has('morePages')) return false;
+  final flag = r.value('morePages');
+  if (flag case JsonBoolean(value: true)) return true;
+  throw JsonFieldException.at(flag.path, 'true, or absent');
+}
+
+/// A non-empty object of names, each holding `true` or nested fields. Its
+/// keys are the sender's, so a refusal names a field by its position.
+JsonFieldsToKeep _fields(JsonValue json) =>
+    JsonFieldsToKeep.of({
+      for (final (:where, :key, :value) in json.asObject().decodedFields(
+        _keptValue,
+      ))
+        JsonFieldName.parse(key) ??
+                (throw JsonFieldException.at(
+                  where,
+                  'a field name that is not empty and holds no "@"',
+                )):
+            value,
+    }) ??
+    (throw JsonFieldException.at(json.path, 'an object of one field or more'));
+
+/// `true` for a scalar, or an object of nested fields.
+KeptJsonValue _keptValue(JsonValue json) {
+  if (json case JsonBoolean(value: true)) return const KeptScalar();
+  if (json is JsonBoolean ||
+      json is JsonList ||
+      json is JsonString ||
+      json is JsonNumber ||
+      json is JsonNull) {
+    throw JsonFieldException.at(json.path, 'true or an object of fields');
+  }
+  return _fields(json);
 }
 
 // JsonPath
@@ -373,93 +305,97 @@ Object? encodeJsonPath(JsonPath path) => [
     },
 ];
 
-JsonPath decodeJsonPath(Object? json, [String field = 'path']) =>
-    _readAt(field, () {
-      final list = switch (json) {
-        final List<Object?> list => list,
-        _ => _refused(field, 'not a list'),
-      };
-      return JsonPath([
-        for (final (i, step) in list.indexed)
-          switch (step) {
-            final String name => JsonKey(
-              JsonFieldName.parse(name) ??
-                  _refused('$field[$i]', 'a key that is empty or holds "@"'),
-            ),
-            final int index =>
-              JsonIndex.of(index) ?? _refused('$field[$i]', 'negative'),
-            _ => _refused('$field[$i]', 'not a key or a position'),
-          },
-      ]);
-    });
+/// A list of keys and positions as [encodeJsonPath] writes it.
+JsonPath decodeJsonPath(JsonValue json) => readOrRefuse(
+  json,
+  DecodedValueKind.jsonPath,
+  () => JsonPath([for (final step in json.asList()) _jsonPathStep(step)]),
+);
+
+/// A string as a key, a whole number as a position; anything else is
+/// refused.
+JsonPathStep _jsonPathStep(JsonValue json) {
+  if (json is JsonString) {
+    return JsonKey(
+      json.asParsed(
+        JsonFieldName.parse,
+        'a key that is not empty and holds no "@"',
+      ),
+    );
+  }
+  if (json is JsonNumber) {
+    return JsonIndex.of(json.asInteger()) ??
+        (throw JsonFieldException.at(json.path, 'a position, 0 or more'));
+  }
+  throw JsonFieldException.at(json.path, 'a key or a position');
+}
 
 // ResponseBody
 
-Object? encodeResponseBody(ResponseBody body) => switch (body) {
-  NoBody() => {'kind': 'none'},
-  TextBody(:final text) => {'kind': 'text', 'text': text},
-  BytesBody(:final bytes) => {'kind': 'bytes', 'base64': base64Encode(bytes)},
-  BodyNotJson() => {'kind': 'notJson'},
-  BodyDoesNotFitFields(:final at) => {
-    'kind': 'doesNotFitFields',
-    'at': encodeJsonPath(at),
-  },
-  BodyTooLargeToRecord() => {'kind': 'tooLargeToRecord'},
-};
-
-ResponseBody decodeResponseBody(Object? json, [String field = 'body']) =>
-    _readAt(field, () => _responseBody(json, field));
-
-ResponseBody _responseBody(Object? json, String field) {
-  final map = _object(json, field, const {'kind', 'text', 'base64', 'at'});
-  // wire-ok: this is the wire; decodeX pairs with encodeX above
-  return switch (map['kind']) {
-    'none' when map.length == 1 => const NoBody(),
-    'text' when _onlyBeside(map, 'text') => TextBody(
-      _string(map['text'], '$field.text'),
-    ),
-    'bytes' when _onlyBeside(map, 'base64') => BytesBody(
-      _base64(map['base64'], '$field.base64'),
-    ),
-    'notJson' when map.length == 1 => const BodyNotJson(),
-    'doesNotFitFields' when _onlyBeside(map, 'at') => BodyDoesNotFitFields(
-      decodeJsonPath(map['at'], '$field.at'),
-    ),
-    'tooLargeToRecord' when map.length == 1 => const BodyTooLargeToRecord(),
-    'none' ||
-    'text' ||
-    'bytes' ||
-    'notJson' ||
-    'doesNotFitFields' ||
-    'tooLargeToRecord' => _refused(field, 'carries a field its kind does not'),
-    _ => _refused(
-      '$field.kind',
-      'not "none", "text", "bytes", "notJson", "doesNotFitFields" or '
-          '"tooLargeToRecord"',
-    ),
-  };
+/// The `kind` marker of a [ResponseBody] on the wire.
+enum _ResponseBodyKind {
+  none,
+  text,
+  bytes,
+  notJson,
+  doesNotFitFields,
+  tooLargeToRecord,
 }
 
-/// Whether [map] holds no key but `kind` and [key], which may be missing.
-bool _onlyBeside(Map<String, Object?> map, String key) =>
-    // wire-ok: a JSON object's own keys, read by decodeResponseBody
-    map.keys.every((k) => k == 'kind' || k == key);
+Object? encodeResponseBody(ResponseBody body) => switch (body) {
+  NoBody() => {'kind': _ResponseBodyKind.none.name},
+  TextBody(:final text) => {'kind': _ResponseBodyKind.text.name, 'text': text},
+  BytesBody(:final bytes) => {
+    'kind': _ResponseBodyKind.bytes.name,
+    'base64': base64Encode(bytes),
+  },
+  BodyNotJson() => {'kind': _ResponseBodyKind.notJson.name},
+  BodyDoesNotFitFields(:final at) => {
+    'kind': _ResponseBodyKind.doesNotFitFields.name,
+    'at': encodeJsonPath(at),
+  },
+  BodyTooLargeToRecord() => {'kind': _ResponseBodyKind.tooLargeToRecord.name},
+};
+
+/// A response body read back. A field its kind doesn't read is refused.
+ResponseBody decodeResponseBody(JsonValue json) => readOrRefuse(
+  json,
+  DecodedValueKind.responseBody,
+  () => json.asObject().strictly(
+    (r) => switch (r.oneOf('kind', _ResponseBodyKind.values, (k) => k.name)) {
+      _ResponseBodyKind.none => const NoBody(),
+      _ResponseBodyKind.text => TextBody(r.string('text')),
+      // base64Decode's FormatException holds the text; parsed drops it.
+      _ResponseBodyKind.bytes => BytesBody(
+        r.parsed('base64', base64Decode, 'base64'),
+      ),
+      _ResponseBodyKind.notJson => const BodyNotJson(),
+      _ResponseBodyKind.doesNotFitFields => BodyDoesNotFitFields(
+        decodeJsonPath(r.value('at')),
+      ),
+      _ResponseBodyKind.tooLargeToRecord => const BodyTooLargeToRecord(),
+    },
+  ),
+);
 
 // WebResponse
+
+/// The `outcome` marker of a [WebResponse] on the wire.
+enum _Outcome { successful, redirectNotFollowed, unsuccessful }
 
 Object? encodeWebResponse(WebResponse response) => {
   ...switch (response) {
     SuccessfulResponse(:final created, :final body) => {
-      'outcome': 'successful',
+      'outcome': _Outcome.successful.name,
       'created': ?created?.value,
       if (body is! NoBody) 'body': encodeResponseBody(body),
     },
     RedirectNotFollowedResponse(:final notFollowed) => {
-      'outcome': 'redirectNotFollowed',
+      'outcome': _Outcome.redirectNotFollowed.name,
       'notFollowed': encodeRedirectNotFollowed(notFollowed),
     },
     UnsuccessfulResponse(:final refusedBecause) => {
-      'outcome': 'unsuccessful',
+      'outcome': _Outcome.unsuccessful.name,
       'refusedBecause': ?refusedBecause,
     },
   },
@@ -468,82 +404,59 @@ Object? encodeWebResponse(WebResponse response) => {
     'redirects': [for (final site in response.redirects) encodeOrigin(site)],
 };
 
-const _successfulKeys = {'outcome', 'status', 'created', 'body', 'redirects'};
-const _notFollowedKeys = {'outcome', 'status', 'notFollowed', 'redirects'};
-const _unsuccessfulKeys = {'outcome', 'status', 'refusedBecause', 'redirects'};
-
-WebResponse decodeWebResponse(Object? json, [String field = 'webResponse']) =>
-    _readAt(field, () => _webResponse(json, field));
-
-WebResponse _webResponse(Object? json, String field) {
-  final outcome = _object(json, field, {
-    ..._successfulKeys,
-    ..._notFollowedKeys,
-    ..._unsuccessfulKeys,
-  })['outcome'];
-  // wire-ok: this is the wire; decodeX pairs with encodeX above
-  return switch (outcome) {
-    'successful' => _successful(_object(json, field, _successfulKeys), field),
-    'redirectNotFollowed' => _notFollowed(
-      _object(json, field, _notFollowedKeys),
-      field,
-    ),
-    'unsuccessful' => _unsuccessful(
-      _object(json, field, _unsuccessfulKeys),
-      field,
-    ),
-    _ => _refused(
-      '$field.outcome',
-      'not "successful", "redirectNotFollowed" or "unsuccessful"',
-    ),
-  };
-}
-
-SuccessfulResponse _successful(
-  Map<String, Object?> map,
-  String field,
-) => SuccessfulResponse(
-  _status<SuccessfulStatus>(map, field) ?? _refused('$field.status', 'not 2xx'),
-  created: switch (_optionalString(map['created'], '$field.created')) {
-    null => null,
-    final raw => CreatedId.parse(raw) ?? _refused('$field.created', 'empty'),
-  },
-  body: map.containsKey('body')
-      ? decodeResponseBody(map['body'], '$field.body')
-      : const NoBody(),
-  redirects: _redirects(map, field),
-);
-
-RedirectNotFollowedResponse _notFollowed(
-  Map<String, Object?> map,
-  String field,
-) => RedirectNotFollowedResponse(
-  _status<RedirectStatus>(map, field) ?? _refused('$field.status', 'not 3xx'),
-  decodeRedirectNotFollowed(map['notFollowed'], '$field.notFollowed'),
-  redirects: _redirects(map, field),
-);
-
-UnsuccessfulResponse _unsuccessful(Map<String, Object?> map, String field) =>
-    UnsuccessfulResponse(
-      _status<UnsuccessfulStatus>(map, field) ??
-          _refused('$field.status', 'not 1xx, 4xx or 5xx'),
-      refusedBecause: _optionalString(
-        map['refusedBecause'],
-        '$field.refusedBecause',
-      ),
-      redirects: _redirects(map, field),
-    );
-
-/// The status in [map] when it is a [S], the range its outcome allows, or
-/// null.
-S? _status<S extends ResponseStatus>(Map<String, Object?> map, String field) =>
-    switch (ResponseStatus.parse(_int(map['status'], '$field.status'))) {
-      final S status => status,
-      SuccessfulStatus() ||
-      RedirectStatus() ||
-      UnsuccessfulStatus() ||
-      null => null,
+/// A response read back. A field its outcome doesn't read is refused, and
+/// so is a status outside the range its outcome allows.
+WebResponse decodeWebResponse(JsonValue json) => readOrRefuse(
+  json,
+  DecodedValueKind.webResponse,
+  () => json.asObject().strictly((r) {
+    final outcome = r.oneOf('outcome', _Outcome.values, (o) => o.name);
+    final statusJson = r.value('status');
+    final status = ResponseStatus.parse(statusJson.asInteger());
+    final redirects = switch (r.valueOrNull('redirects')) {
+      final list? => [for (final site in list.asList()) decodeOrigin(site)],
+      null => const <Origin>[],
     };
+    return switch (outcome) {
+      _Outcome.successful => SuccessfulResponse(
+        switch (status) {
+          final SuccessfulStatus s => s,
+          RedirectStatus() ||
+          UnsuccessfulStatus() ||
+          null => throw JsonFieldException.at(statusJson.path, 'a 2xx status'),
+        },
+        created: r.parsedOrNull('created', CreatedId.parse, 'a created id'),
+        body: r.has('body')
+            ? decodeResponseBody(r.value('body'))
+            : const NoBody(),
+        redirects: redirects,
+      ),
+      _Outcome.redirectNotFollowed => RedirectNotFollowedResponse(
+        switch (status) {
+          final RedirectStatus s => s,
+          SuccessfulStatus() ||
+          UnsuccessfulStatus() ||
+          null => throw JsonFieldException.at(statusJson.path, 'a 3xx status'),
+        },
+        decodeRedirectNotFollowed(r.value('notFollowed')),
+        redirects: redirects,
+      ),
+      _Outcome.unsuccessful => UnsuccessfulResponse(
+        switch (status) {
+          final UnsuccessfulStatus s => s,
+          SuccessfulStatus() ||
+          RedirectStatus() ||
+          null => throw JsonFieldException.at(
+            statusJson.path,
+            'a 1xx, 4xx or 5xx status',
+          ),
+        },
+        refusedBecause: r.stringOrNull('refusedBecause'),
+        redirects: redirects,
+      ),
+    };
+  }),
+);
 
 // RedirectNotFollowed
 
@@ -556,38 +469,45 @@ Object? encodeRedirectNotFollowed(RedirectNotFollowed notFollowed) =>
       NoHop(:final why) => {'why': why.name},
     };
 
-RedirectNotFollowed decodeRedirectNotFollowed(
-  Object? json, [
-  String field = 'notFollowed',
-]) => _readAt(field, () {
-  final map = _object(json, field, const {'why', 'to'});
-  final why = _string(map['why'], '$field.why');
-  if (WhyNoHop.values.where((w) => w.name == why).firstOrNull
-      case final noHop?) {
-    if (map.containsKey('to')) {
-      _refused(field, 'carries a field its reason does not');
-    }
-    return NoHop(noHop);
-  }
-  final refused =
-      WhyHopRefused.values.where((w) => w.name == why).firstOrNull ??
-      _refused('$field.why', 'not a reason');
-  if (!map.containsKey('to')) _refused('$field.to', 'missing');
-  return HopRefused(
-    refused,
-    to: _readAt('$field.to', () => decodeOrigin(JsonValue.parse(map['to']))),
-  );
-});
+/// Why a redirect was not followed, read back: `to` is required when a
+/// hop was refused, and refused when there was no hop.
+RedirectNotFollowed decodeRedirectNotFollowed(JsonValue json) => readOrRefuse(
+  json,
+  DecodedValueKind.redirectNotFollowed,
+  () => json.asObject().strictly(
+    (r) => switch (r.oneOf('why', _whyNotFollowed, (w) => w.why.name)) {
+      _NoHopReason(:final why) => NoHop(why),
+      _HopRefusedReason(:final why) => HopRefused(
+        why,
+        to: decodeOrigin(r.value('to')),
+      ),
+    },
+  ),
+);
 
-List<Origin> _redirects(Map<String, Object?> map, String field) =>
-    switch (map['redirects']) {
-      null => const [],
-      final List<Object?> list => [
-        for (final (i, site) in list.indexed)
-          _readAt(
-            '$field.redirects[$i]',
-            () => decodeOrigin(JsonValue.parse(site)),
-          ),
-      ],
-      _ => _refused('$field.redirects', 'not a list'),
-    };
+/// A reason a redirect was not followed, of either kind, so `why` is read
+/// with one [RecordingJsonReader.oneOf] that lists every reason.
+sealed class _WhyNotFollowed {
+  const _WhyNotFollowed();
+
+  Enum get why;
+}
+
+final class _NoHopReason extends _WhyNotFollowed {
+  const _NoHopReason(this.why);
+
+  @override
+  final WhyNoHop why;
+}
+
+final class _HopRefusedReason extends _WhyNotFollowed {
+  const _HopRefusedReason(this.why);
+
+  @override
+  final WhyHopRefused why;
+}
+
+final _whyNotFollowed = [
+  for (final why in WhyNoHop.values) _NoHopReason(why),
+  for (final why in WhyHopRefused.values) _HopRefusedReason(why),
+];

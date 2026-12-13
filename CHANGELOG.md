@@ -18,7 +18,11 @@ unchanged.
   the fields rather than naming them.
 - An integer field (`status`, a path's position) is read as checked_json
   reads one, so `200.0` is taken as `200`, as a web build would read it.
-- `CreationReadingRule.fromJson` reads its paths with `decodeJsonPath`.
+- `CreationReadingRule.fromJson` reads its paths with `decodeJsonPath`, and
+  reads through the same boundary as every `decodeX`.
+- A fault in the code (a `TypeError`, a `StateError`) now escapes a decoder
+  with its stack, where it used to be refused as if the input were wrong.
+  Only a `FormatException` from below is turned into a refusal.
 
 ## 0.9.0
 

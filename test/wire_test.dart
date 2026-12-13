@@ -728,6 +728,12 @@ void main() {
         ),
         _refusedAs('status', 'an integer'),
       );
+      expect(
+        () => decodeWebResponse(
+          JsonValue.decode('{"outcome":"unsuccessful","status":"404"}'),
+        ),
+        _refusedAs('status', 'an integer'),
+      );
     });
 
     test('refuses a status outside 100 to 599', () {

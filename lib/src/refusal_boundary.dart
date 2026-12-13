@@ -17,7 +17,8 @@ enum DecodedValueKind {
   jsonPath('a JSON path'),
   responseBody('a response body'),
   webResponse('a web response'),
-  redirectNotFollowed('a redirect not followed');
+  redirectNotFollowed('a redirect not followed'),
+  creationReadingRule('a creation reading rule');
 
   const DecodedValueKind(this.phrase);
 

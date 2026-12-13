@@ -193,26 +193,33 @@ final class _ThrowFinder extends RecursiveAstVisitor<void> {
   }
 }
 
-/// The public `decode*` functions in [source] whose body is not exactly a
-/// call to `readOrRefuse(json, ...)` or `parsedOrRefuse(json, ...)`, the
-/// boundary that keeps an exception from below this package from leaving a
-/// decoder with its input.
+/// The public readers in [source], each top-level `decode*` function and
+/// each `fromJson` constructor (as `Type.fromJson`), whose body is not
+/// exactly a call to `readOrRefuse(json, ...)` or `parsedOrRefuse(json,
+/// ...)`, the boundary that keeps an exception from below this package
+/// from leaving a reader with its input.
 ///
-/// Also every decoder it examined, so a scan that found none can't pass.
+/// Also every reader it examined, so a scan that found none can't pass.
 ({List<String> examined, List<String> outside}) decodersOutsideTheBoundary(
   String source,
 ) {
-  final decoders = [
-    for (final declaration in _parse(
-      source,
-    ).declarations.whereType<FunctionDeclaration>())
-      if (declaration.name.lexeme.startsWith('decode')) declaration,
+  final unit = _parse(source);
+  final readers = <(String, FunctionBody)>[
+    for (final declaration in unit.declarations)
+      if (declaration is FunctionDeclaration &&
+          declaration.name.lexeme.startsWith('decode'))
+        (declaration.name.lexeme, declaration.functionExpression.body)
+      else if (declaration is ClassDeclaration)
+        for (final member
+            in declaration.body.members.whereType<ConstructorDeclaration>())
+          if (member.name?.lexeme == 'fromJson')
+            ('${declaration.namePart.typeName.lexeme}.fromJson', member.body),
   ];
   return (
-    examined: [for (final d in decoders) d.name.lexeme],
+    examined: [for (final (name, _) in readers) name],
     outside: [
-      for (final d in decoders)
-        if (!_readsThroughTheBoundary(d.functionExpression.body)) d.name.lexeme,
+      for (final (name, body) in readers)
+        if (!_readsThroughTheBoundary(body)) name,
     ],
   );
 }
@@ -394,6 +401,14 @@ void main() {
             x.readOrRefuse(json, 'e', () => 1);
         Origin decodeF(JsonValue json) => readOrRefuse(json, 'f', () => 1);
         Object? encodeA(Origin o) => o;
+        class Rule {
+          factory Rule.fromJson(JsonValue json) =>
+              readOrRefuse(json, 'g', () => Rule._());
+          factory Rule.other(JsonValue json) => Rule._();
+        }
+        class Loose {
+          factory Loose.fromJson(JsonValue json) => Loose._();
+        }
       ''');
     expect(examined, [
       'decodeA',
@@ -402,28 +417,44 @@ void main() {
       'decodeD',
       'decodeE',
       'decodeF',
+      'Rule.fromJson',
+      'Loose.fromJson',
     ]);
-    expect(outside, ['decodeB', 'decodeC', 'decodeD', 'decodeE']);
+    expect(outside, [
+      'decodeB',
+      'decodeC',
+      'decodeD',
+      'decodeE',
+      'Loose.fromJson',
+    ]);
   });
 
-  test('every decoder in wire.dart reads through the boundary', () {
-    final (:examined, :outside) = decodersOutsideTheBoundary(
-      File('lib/src/wire.dart').readAsStringSync(),
+  test('every public reader in lib/ reads through the boundary', () {
+    final examined = <String>[];
+    final outside = <String>[];
+    for (final file in _libFiles()) {
+      final found = decodersOutsideTheBoundary(file.readAsStringSync());
+      examined.addAll(found.examined);
+      outside.addAll(found.outside);
+    }
+    expect(
+      examined,
+      unorderedEquals([
+        'CreationReadingRule.fromJson',
+        'decodeMethod',
+        'decodeContentType',
+        'decodeRequestBody',
+        'decodeProposedRequest',
+        'decodeGrantedRequest',
+        'decodeRedirectRule',
+        'decodeBodyToKeep',
+        'decodeResponseBodyRule',
+        'decodeJsonPath',
+        'decodeResponseBody',
+        'decodeWebResponse',
+        'decodeRedirectNotFollowed',
+      ]),
     );
-    expect(examined, [
-      'decodeMethod',
-      'decodeContentType',
-      'decodeRequestBody',
-      'decodeProposedRequest',
-      'decodeGrantedRequest',
-      'decodeRedirectRule',
-      'decodeBodyToKeep',
-      'decodeResponseBodyRule',
-      'decodeJsonPath',
-      'decodeResponseBody',
-      'decodeWebResponse',
-      'decodeRedirectNotFollowed',
-    ]);
     expect(outside, isEmpty);
   });
 }

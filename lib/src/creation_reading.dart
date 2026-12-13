@@ -1,6 +1,7 @@
 import 'package:checked_json/checked_json.dart';
 import 'package:is_outcome_vocabulary/is_outcome_vocabulary.dart';
 
+import 'refusal_boundary.dart';
 import 'web.dart';
 import 'wire.dart';
 
@@ -274,30 +275,33 @@ final class CreationReadingRule {
   /// twice, a path step is not a key (non-empty, no `@`) or a position
   /// (not negative), or the paths are ones [of] refuses. It names fields,
   /// never what they held.
-  factory CreationReadingRule.fromJson(JsonValue json) =>
-      json.asObject().strictly(
-        (r) =>
-            CreationReadingRule.of(
-              refusingStatuses: _statusesFrom(r.value('refusingStatuses')),
-              okField: switch (r.valueOrNull('ok')) {
-                final ok? => ok.asObject().strictly(
-                  (ok) => OkField(
-                    decodeJsonPath(ok.value('at')),
-                    reasonAt: switch (ok.valueOrNull('reasonAt')) {
-                      final at? => decodeJsonPath(at),
-                      null => null,
-                    },
-                  ),
+  factory CreationReadingRule.fromJson(JsonValue json) => readOrRefuse(
+    json,
+    DecodedValueKind.creationReadingRule,
+    () => json.asObject().strictly(
+      (r) =>
+          CreationReadingRule.of(
+            refusingStatuses: _statusesFrom(r.value('refusingStatuses')),
+            okField: switch (r.valueOrNull('ok')) {
+              final ok? => ok.asObject().strictly(
+                (ok) => OkField(
+                  decodeJsonPath(ok.value('at')),
+                  reasonAt: switch (ok.valueOrNull('reasonAt')) {
+                    final at? => decodeJsonPath(at),
+                    null => null,
+                  },
                 ),
-                null => null,
-              },
-              createdAt: decodeJsonPath(r.value('createdAt')),
-            ) ??
-            (throw JsonFieldException.at(
-              r.path,
-              'paths one set of kept JSON fields can hold',
-            )),
-      );
+              ),
+              null => null,
+            },
+            createdAt: decodeJsonPath(r.value('createdAt')),
+          ) ??
+          (throw JsonFieldException.at(
+            r.path,
+            'paths one set of kept JSON fields can hold',
+          )),
+    ),
+  );
 
   @override
   bool operator ==(Object other) =>

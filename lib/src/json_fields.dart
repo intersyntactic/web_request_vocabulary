@@ -110,6 +110,12 @@ sealed class KeptJsonValue {
 /// anything; nor does a number too large to write back.
 final class KeptScalar extends KeptJsonValue {
   const KeptScalar();
+
+  @override
+  bool operator ==(Object other) => other is KeptScalar;
+
+  @override
+  int get hashCode => (KeptScalar).hashCode;
 }
 
 /// The fields of a JSON object to keep, each named one by what of its
@@ -145,14 +151,31 @@ final class JsonFieldsToKeep extends KeptJsonValue {
   /// Sorted by name.
   final Map<JsonFieldName, KeptJsonValue> fields;
 
-  _Fit _apply(Object? json, JsonPath at) => switch (json) {
+  /// Equal when both name the same fields, each keeping an equal value.
+  @override
+  bool operator ==(Object other) {
+    if (other is! JsonFieldsToKeep || other.fields.length != fields.length) {
+      return false;
+    }
+    for (final MapEntry(key: name, value: kept) in fields.entries) {
+      if (other.fields[name] != kept) return false;
+    }
+    return true;
+  }
+
+  @override
+  int get hashCode => Object.hashAll([
+    for (final MapEntry(:key, :value) in fields.entries) ...[key, value],
+  ]);
+
+  _Fit<Object?> _apply(Object? json, JsonPath at) => switch (json) {
     null => const _Fits(null),
     final Map<String, Object?> object => _applyToObject(object, at),
     final List<Object?> list => _applyToList(list, at),
     _ => _Misfit(at),
   };
 
-  _Fit _applyToList(List<Object?> list, JsonPath at) {
+  _Fit<Object?> _applyToList(List<Object?> list, JsonPath at) {
     final kept = <Object?>[];
     for (final (i, item) in list.indexed) {
       final itemAt = at._then(JsonIndex._(i));
@@ -161,8 +184,8 @@ final class JsonFieldsToKeep extends KeptJsonValue {
           switch (_applyToObject(object, itemAt)) {
             case _Fits(:final value):
               kept.add(value);
-            case final _Misfit misfit:
-              return misfit;
+            case _Misfit(:final at):
+              return _Misfit(at);
           }
         default:
           return _Misfit(itemAt);
@@ -171,7 +194,10 @@ final class JsonFieldsToKeep extends KeptJsonValue {
     return _Fits(kept);
   }
 
-  _Fit _applyToObject(Map<String, Object?> object, JsonPath at) {
+  _Fit<Map<String, Object?>> _applyToObject(
+    Map<String, Object?> object,
+    JsonPath at,
+  ) {
     final kept = <String, Object?>{};
     for (final MapEntry(key: name, value: rule) in fields.entries) {
       if (!object.containsKey(name.value)) continue;
@@ -181,35 +207,35 @@ final class JsonFieldsToKeep extends KeptJsonValue {
         // A number too large for a double (1e400) decodes as infinity,
         // which can't be written back as JSON.
         KeptScalar() => switch (value) {
-          null || String() || bool() => _Fits(value),
-          final num n when n.isFinite => _Fits(n),
-          _ => _Misfit(valueAt),
+          null || String() || bool() => _Fits<Object?>(value),
+          final num n when n.isFinite => _Fits<Object?>(n),
+          _ => _Misfit<Object?>(valueAt),
         },
         final JsonFieldsToKeep nested => nested._apply(value, valueAt),
       };
       switch (fit) {
         case _Fits(:final value):
           kept[name.value] = value;
-        case _Misfit():
-          return fit;
+        case _Misfit(:final at):
+          return _Misfit(at);
       }
     }
     return _Fits(kept);
   }
 }
 
-/// What [JsonFieldsToKeep._apply] found.
-sealed class _Fit {
+/// What [JsonFieldsToKeep._apply] found: a kept [T], or where it didn't fit.
+sealed class _Fit<T> {
   const _Fit();
 }
 
-final class _Fits extends _Fit {
+final class _Fits<T> extends _Fit<T> {
   const _Fits(this.value);
 
-  final Object? value;
+  final T value;
 }
 
-final class _Misfit extends _Fit {
+final class _Misfit<T> extends _Fit<T> {
   const _Misfit(this.at);
 
   final JsonPath at;
@@ -230,25 +256,67 @@ final class KeepsWholeBody extends ResponseBodyRule {
 
   @override
   bool pairsWith(BodyToKeep keep) => true;
+
+  @override
+  bool operator ==(Object other) => other is KeepsWholeBody;
+
+  @override
+  int get hashCode => (KeepsWholeBody).hashCode;
 }
 
 /// Only [fields] of a JSON body, for a request that keeps text. The driver
 /// gives the body to [keepFrom] and keeps what it returns.
+///
+/// With [keepsWhetherMorePages], it also keeps whether an OData service
+/// (Microsoft Graph) said there are more pages, and never where they are:
+/// only whether the top object holds `@odata.nextLink`, written as true or
+/// false under [morePagesName]. The link itself is a full address that can
+/// carry a token, and never comes back.
 final class KeepsJsonFields extends ResponseBodyRule {
-  const KeepsJsonFields(this.fields);
+  const KeepsJsonFields(this.fields, {this.keepsWhetherMorePages = false});
 
   final JsonFieldsToKeep fields;
+
+  /// Whether the kept object says if the site has more pages.
+  final bool keepsWhetherMorePages;
+
+  /// Where the kept object says whether there are more pages. It holds an
+  /// `@`, so no [JsonFieldName] can be it: no kept field can take its
+  /// place or be read as it.
+  static const morePagesName = '@morePages';
+
+  /// Where an OData service writes the address of the next page.
+  static const _nextLinkName = '@odata.nextLink';
 
   @override
   bool pairsWith(BodyToKeep keep) => keep == BodyToKeep.text;
 
+  /// Equal when both keep equal [fields] and both or neither keep
+  /// [keepsWhetherMorePages].
+  @override
+  bool operator ==(Object other) =>
+      other is KeepsJsonFields &&
+      other.fields == fields &&
+      other.keepsWhetherMorePages == keepsWhetherMorePages;
+
+  @override
+  int get hashCode => Object.hash(fields, keepsWhetherMorePages);
+
   /// [bytes], a 2xx response's body, as a [TextBody] holding only
-  /// [fields], or a [BodyNotKept] saying why not; never the body as sent.
+  /// [fields] (and [morePagesName], with [keepsWhetherMorePages]), or a
+  /// [BodyNotKept] saying why not; never the body as sent.
   ///
   /// It is [BodyNotJson] unless [bytes] are UTF-8 with no byte order mark
   /// holding one JSON value and nothing after it: nothing is repaired. It is
   /// [BodyDoesNotFitFields] where a named field holds a value of the wrong
   /// kind, or when the top is neither an object nor a list of objects.
+  ///
+  /// With [keepsWhetherMorePages], the kept object always holds
+  /// [morePagesName]: true when the body's top object holds
+  /// `@odata.nextLink` as a string that isn't empty, false when it doesn't
+  /// hold the key at all. Anything else there, and a list at the top,
+  /// which can't say, is [BodyDoesNotFitFields] at the top, since a path
+  /// can't name a key holding `@`. So a reader can require the flag.
   ///
   /// The text is the kept value written again, not a slice of the body: key
   /// order, spacing and how a number is spelled can differ (1 can come back
@@ -270,15 +338,38 @@ final class KeepsJsonFields extends ResponseBodyRule {
     } on FormatException {
       return const BodyNotJson();
     }
-    return switch (json) {
-      Map<String, Object?>() || List<Object?>() => switch (fields._apply(
-        json,
-        JsonPath.top,
-      )) {
-        _Fits(:final value) => TextBody(jsonEncode(value)),
-        _Misfit(:final at) => BodyDoesNotFitFields(at),
+    if (!keepsWhetherMorePages) {
+      return switch (json) {
+        Map<String, Object?>() || List<Object?>() => switch (fields._apply(
+          json,
+          JsonPath.top,
+        )) {
+          _Fits(:final value) => TextBody(jsonEncode(value)),
+          _Misfit(:final at) => BodyDoesNotFitFields(at),
+        },
+        _ => BodyDoesNotFitFields(JsonPath.top),
+      };
+    }
+    final object = switch (json) {
+      final Map<String, Object?> object => object,
+      _ => null,
+    };
+    final morePages = switch (object) {
+      null => null,
+      _ when !object.containsKey(_nextLinkName) => false,
+      _ => switch (object[_nextLinkName]) {
+        final String link when link.isNotEmpty => true,
+        _ => null,
       },
-      _ => BodyDoesNotFitFields(JsonPath.top),
+    };
+    if (object == null || morePages == null) {
+      return BodyDoesNotFitFields(JsonPath.top);
+    }
+    return switch (fields._applyToObject(object, JsonPath.top)) {
+      _Fits(value: final kept) => TextBody(
+        jsonEncode({...kept, morePagesName: morePages}),
+      ),
+      _Misfit(:final at) => BodyDoesNotFitFields(at),
     };
   }
 }

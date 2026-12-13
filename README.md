@@ -29,7 +29,12 @@ A web request, from proposal to response.
   annotation such as Microsoft Graph's pre-signed
   `@microsoft.graph.downloadUrl` never comes back. The driver gives the
   body to `KeepsJsonFields.keepFrom`, which returns the kept fields or a
-  `BodyNotKept` saying why not.
+  `BodyNotKept` saying why not. With `keepsWhetherMorePages` it also keeps
+  whether an OData listing has more pages, as `@morePages` true or false,
+  and never the `@odata.nextLink` address itself.
+- A driver may replace any kept 2xx body with `BodyTooLargeToRecord` so
+  the outcome fits the logbook's limit on one write. It keeps every
+  status, created id and redirect.
 - `WebResponse` is the site's answer: a `SuccessfulResponse` (2xx, what the
   destination created, the body as `BodyToKeep` asked and the grant's
   `ResponseBodyRule` let through), a

@@ -2,6 +2,7 @@ import 'dart:io';
 
 import 'package:analyzer/dart/analysis/utilities.dart';
 import 'package:analyzer/dart/ast/ast.dart';
+import 'package:analyzer/dart/ast/token.dart';
 import 'package:analyzer/dart/ast/visitor.dart';
 import 'package:test/test.dart';
 
@@ -96,38 +97,99 @@ final class _WantedFinder extends RecursiveAstVisitor<void> {
   void visitMethodInvocation(MethodInvocation node) {
     final position = _wantedAt[node.methodName.name];
     if (position != null) {
-      final arguments = node.argumentList.arguments;
-      final enclosing = node
-          .thisOrAncestorOfType<FunctionDeclaration>()
-          ?.name
-          .lexeme;
-      final ok =
-          arguments.length > position &&
-          (_isLiteral(arguments[position]) ||
-              switch (arguments[position]) {
-                PrefixedIdentifier(
-                  prefix: SimpleIdentifier(name: 'wanted'),
-                  identifier: SimpleIdentifier(name: 'phrase'),
-                ) =>
-                  _boundary.contains(enclosing),
-                _ => false,
-              });
-      // The path a refusal names is a value's own, never one extended
-      // with a key the code was handed.
-      final pathOk =
-          node.methodName.name != 'at' ||
-          switch (arguments.firstOrNull) {
-            PrefixedIdentifier(
-              prefix: SimpleIdentifier(),
-              identifier: SimpleIdentifier(name: 'path'),
-            ) =>
-              true,
-            SimpleIdentifier(name: 'where') => true,
-            _ => false,
-          };
-      if (!ok || !pathOk) found.add(node.toSource());
+      _check(node, node.methodName.name, node.argumentList.arguments, position);
     }
     super.visitMethodInvocation(node);
+  }
+
+  // Unresolved, `new JsonFieldException.at(...)` and `const ...` read the
+  // class as an import prefix and `at` as the type.
+  @override
+  void visitInstanceCreationExpression(InstanceCreationExpression node) {
+    final type = node.constructorName.type;
+    if (type.importPrefix?.name.lexeme == 'JsonFieldException' &&
+        type.name.lexeme == 'at') {
+      _check(node, 'at', node.argumentList.arguments, _wantedAt['at']!);
+    }
+    super.visitInstanceCreationExpression(node);
+  }
+
+  void _check(
+    AstNode node,
+    String name,
+    List<AstNode> arguments,
+    int position,
+  ) {
+    final enclosing = node
+        .thisOrAncestorOfType<FunctionDeclaration>()
+        ?.name
+        .lexeme;
+    final ok =
+        arguments.length > position &&
+        (_isLiteral(arguments[position]) ||
+            switch (arguments[position]) {
+              PrefixedIdentifier(
+                prefix: SimpleIdentifier(name: 'wanted'),
+                identifier: SimpleIdentifier(name: 'phrase'),
+              ) =>
+                _boundary.contains(enclosing),
+              _ => false,
+            });
+    // The path a refusal names is a value's own, never one extended
+    // with a key the code was handed.
+    final pathOk =
+        name != 'at' ||
+        switch (arguments.firstOrNull) {
+          PrefixedIdentifier(
+            prefix: SimpleIdentifier(),
+            identifier: SimpleIdentifier(name: 'path'),
+          ) =>
+            true,
+          SimpleIdentifier(name: 'where') => true,
+          _ => false,
+        };
+    if (!ok || !pathOk) found.add(node.toSource());
+  }
+}
+
+/// Every `throw` in [source] that throws anything but a
+/// `JsonFieldException.at(...)`, as its source text. readOrRefuse lets an
+/// Error out with its stack, which is safe only while nothing in lib/ throws
+/// one built from its input.
+List<String> throwsOtherThanRefusals(String source) {
+  final found = <String>[];
+  _parse(source).accept(_ThrowFinder(found));
+  return found;
+}
+
+final class _ThrowFinder extends RecursiveAstVisitor<void> {
+  _ThrowFinder(this.found);
+
+  final List<String> found;
+
+  @override
+  void visitThrowExpression(ThrowExpression node) {
+    final isRefusal = switch (node.expression) {
+      MethodInvocation(
+        target: SimpleIdentifier(name: 'JsonFieldException'),
+        methodName: SimpleIdentifier(name: 'at'),
+      ) =>
+        true,
+      InstanceCreationExpression(
+        constructorName: ConstructorName(
+          type: NamedType(
+            importPrefix: ImportPrefixReference(
+              name: Token(lexeme: 'JsonFieldException'),
+            ),
+            name: Token(lexeme: 'at'),
+          ),
+        ),
+      ) =>
+        true,
+      _ => false,
+    };
+    if (!isRefusal) found.add(node.toSource());
+    super.visitThrowExpression(node);
   }
 }
 
@@ -169,11 +231,24 @@ bool _readsThroughTheBoundary(FunctionBody body) => switch (body) {
   _ => false,
 };
 
-Iterable<File> _libFiles() =>
-    Directory('lib')
-        .listSync(recursive: true)
-        .whereType<File>()
-        .where((f) => f.path.endsWith('.dart'));
+/// Every Dart file under lib/, failing when wire.dart is not among them,
+/// so a scan of lib/ can't pass on finding nothing.
+List<File> _libFiles() {
+  final files = [
+    for (final f in Directory('lib').listSync(recursive: true))
+      if (f is File && f.path.endsWith('.dart')) f,
+  ];
+  expect(
+    files.map((f) => f.uri.pathSegments.last),
+    containsAll([
+      'wire.dart',
+      'refusal_boundary.dart',
+      'creation_reading.dart',
+    ]),
+    reason: 'a scan of lib/ that saw none of its files would pass on nothing',
+  );
+  return files;
+}
 
 void main() {
   test('nothing in lib/ builds a FormatException', () {
@@ -257,6 +332,45 @@ void main() {
       );
     },
   );
+
+  test('lib/ throws nothing but a JsonFieldException', () {
+    expect([
+      for (final file in _libFiles())
+        ...throwsOtherThanRefusals(file.readAsStringSync()),
+    ], isEmpty);
+  });
+
+  test('the throw finder knows a refusal from anything else', () {
+    expect(
+      throwsOtherThanRefusals(r'''
+        f(JsonValue json) => throw JsonFieldException.at(json.path, 'a');
+        g(JsonValue json) => throw new JsonFieldException.at(json.path, 'b');
+        h(String raw) => throw ArgumentError.value(raw);
+        i(String raw) => throw FormatException(raw);
+        j() => throw StateError('x');
+        k() { try {} on FormatException { rethrow; } }
+      '''),
+      [
+        'throw ArgumentError.value(raw)',
+        'throw FormatException(raw)',
+        "throw StateError('x')",
+      ],
+    );
+  });
+
+  test('a refusal built with new or const is inspected too', () {
+    expect(
+      refusalArgumentsNotChosenByCode(r'''
+        void bad(JsonValue json, String raw) {
+          throw new JsonFieldException.at(json.path, raw);
+        }
+        void ok(JsonValue json) {
+          throw new JsonFieldException.at(json.path, 'plain');
+        }
+      '''),
+      ['new JsonFieldException.at(json.path, raw)'],
+    );
+  });
 
   test('every refusal in lib/ is handed a value\'s path and a literal '
       'phrase', () {

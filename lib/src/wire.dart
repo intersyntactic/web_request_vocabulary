@@ -10,6 +10,9 @@ import 'web.dart';
 // Every public decoder takes a [JsonValue] and reads it through
 // readOrRefuse, so a refusal is a JsonFieldException naming the field by
 // its path from where the caller's read began, and never what it held.
+// That path holds every key the caller's own reads named, so a caller
+// reads to a decoder's input with keys its code writes, and an object
+// keyed by the sender with decodedFields, which names fields by position.
 
 // Method
 

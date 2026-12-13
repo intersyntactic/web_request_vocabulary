@@ -282,17 +282,12 @@ JsonFieldsToKeep _fields(JsonValue json) =>
     (throw JsonFieldException.at(json.path, 'an object of one field or more'));
 
 /// `true` for a scalar, or an object of nested fields.
-KeptJsonValue _keptValue(JsonValue json) {
-  if (json case JsonBoolean(value: true)) return const KeptScalar();
-  if (json is JsonBoolean ||
-      json is JsonList ||
-      json is JsonString ||
-      json is JsonNumber ||
-      json is JsonNull) {
-    throw JsonFieldException.at(json.path, 'true or an object of fields');
-  }
-  return _fields(json);
-}
+KeptJsonValue _keptValue(JsonValue json) => switch (json) {
+  JsonBoolean(value: true) => const KeptScalar(),
+  JsonObject() => _fields(json),
+  JsonBoolean() || JsonList() || JsonString() || JsonNumber() || JsonNull() =>
+    throw JsonFieldException.at(json.path, 'true or an object of fields'),
+};
 
 // JsonPath
 
@@ -314,21 +309,21 @@ JsonPath decodeJsonPath(JsonValue json) => readOrRefuse(
 
 /// A string as a key, a whole number as a position; anything else is
 /// refused.
-JsonPathStep _jsonPathStep(JsonValue json) {
-  if (json is JsonString) {
-    return JsonKey(
-      json.asParsed(
-        JsonFieldName.parse,
-        'a key that is not empty and holds no "@"',
-      ),
-    );
-  }
-  if (json is JsonNumber) {
-    return JsonIndex.of(json.asInteger()) ??
-        (throw JsonFieldException.at(json.path, 'a position, 0 or more'));
-  }
-  throw JsonFieldException.at(json.path, 'a key or a position');
-}
+JsonPathStep _jsonPathStep(JsonValue json) => switch (json) {
+  JsonString() => JsonKey(
+    json.asParsed(
+      JsonFieldName.parse,
+      'a key that is not empty and holds no "@"',
+    ),
+  ),
+  JsonNumber() =>
+    JsonIndex.of(json.asInteger()) ??
+        (throw JsonFieldException.at(json.path, 'a position, 0 or more')),
+  JsonObject() ||
+  JsonList() ||
+  JsonBoolean() ||
+  JsonNull() => throw JsonFieldException.at(json.path, 'a key or a position'),
+};
 
 // ResponseBody
 

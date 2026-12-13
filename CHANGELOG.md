@@ -16,13 +16,15 @@ unchanged.
   only the whole tree.
 - An unread field is refused by checked_json's `strictly`, which counts
   the fields rather than naming them.
-- An integer field (`status`, a path's position) is read as checked_json
-  reads one, so `200.0` is taken as `200`, as a web build would read it.
+- A `WebResponse`'s `status` and a position in a path read by
+  `decodeJsonPath` are read as checked_json reads an integer, so `200.0` is
+  taken as `200`, as a web build would read it. `CreationReadingRule`
+  already read its statuses and positions this way.
 - `CreationReadingRule.fromJson` reads its paths with `decodeJsonPath`, and
   reads through the same boundary as every `decodeX`.
-- A fault in the code (a `TypeError`, a `StateError`) now escapes a decoder
-  with its stack, where it used to be refused as if the input were wrong.
-  Only a `FormatException` from below is turned into a refusal.
+- As before, only a `FormatException` from below is turned into a
+  refusal; a fault in the code (a `TypeError`, a `StateError`) escapes a
+  decoder with its stack.
 
 ## 0.9.0
 

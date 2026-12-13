@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.8.1
+
+- Moves to `is_outcome_vocabulary` ^0.4.0, which only adds an optional
+  `whatWouldFixIt` to `NothingRan` and `StoppedPartway`.
+  `CreationReadingRule.outcomeOf` leaves it unset, so its outcomes write
+  what 0.3 wrote. Nothing else changes.
+
 ## 0.8.0
 
 Adds a rule a grant carries for reading what requests that create

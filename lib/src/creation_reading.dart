@@ -31,22 +31,75 @@ final class RefusingStatus implements Comparable<RefusingStatus> {
   String toString() => '$code';
 }
 
-/// Where a 2xx body says whether it did what was asked, as Slack's
-/// `{"ok": false, "error": "…"}` does: the value at [okAt] is `true` when it
-/// did and `false` when it refused, and [reasonAt], when there is one,
-/// holds the site's reason for a refusal.
-final class OkField {
-  const OkField(this.okAt, {this.reasonAt});
+/// A reason a site gives in a 2xx body for not doing what was asked, as
+/// Slack's `internal_error`: 1 to [CreationReadingRule.reasonLength] code
+/// units, the most of a reason an outcome carries.
+final class SiteReason implements Comparable<SiteReason> {
+  const SiteReason._(this.text);
 
-  final JsonPath okAt;
-  final JsonPath? reasonAt;
+  /// [text] as a site's reason, or null when it is empty or longer than
+  /// [CreationReadingRule.reasonLength].
+  static SiteReason? parse(String text) =>
+      text.isNotEmpty && text.length <= CreationReadingRule.reasonLength
+      ? SiteReason._(text)
+      : null;
+
+  final String text;
+
+  @override
+  int compareTo(SiteReason other) => text.compareTo(other.text);
+
+  @override
+  bool operator ==(Object other) => other is SiteReason && other.text == text;
+
+  @override
+  int get hashCode => text.hashCode;
+
+  @override
+  String toString() => text;
+}
+
+/// Where a 2xx body holds the site's reason for answering `false` at an
+/// [OkField], and the reasons in [mayHaveCreatedWhen] that the site says
+/// can come after part of the request was carried out, as Slack's
+/// `internal_error` and `fatal_error` do. Such a `false` is read as not
+/// knowing whether anything was created, never as a refusal.
+final class ReasonField {
+  ReasonField(this.at, {Iterable<SiteReason> mayHaveCreatedWhen = const []})
+    : mayHaveCreatedWhen = Set.unmodifiable(mayHaveCreatedWhen);
+
+  final JsonPath at;
+  final Set<SiteReason> mayHaveCreatedWhen;
 
   @override
   bool operator ==(Object other) =>
-      other is OkField && other.okAt == okAt && other.reasonAt == reasonAt;
+      other is ReasonField &&
+      other.at == at &&
+      other.mayHaveCreatedWhen.length == mayHaveCreatedWhen.length &&
+      other.mayHaveCreatedWhen.containsAll(mayHaveCreatedWhen);
 
   @override
-  int get hashCode => Object.hash(okAt, reasonAt);
+  int get hashCode =>
+      Object.hash(at, Object.hashAllUnordered(mayHaveCreatedWhen));
+}
+
+/// Where a 2xx body says whether it did what was asked, as Slack's
+/// `{"ok": false, "error": "…"}` does: the value at [okAt] is `true` when it
+/// did and `false` when it refused, and [reason], when there is one, says
+/// where the site's reason for a `false` is and which reasons mean it may
+/// have created something anyway.
+final class OkField {
+  const OkField(this.okAt, {this.reason});
+
+  final JsonPath okAt;
+  final ReasonField? reason;
+
+  @override
+  bool operator ==(Object other) =>
+      other is OkField && other.okAt == okAt && other.reason == reason;
+
+  @override
+  int get hashCode => Object.hash(okAt, reason);
 }
 
 /// How to read the responses to requests that create something, such as
@@ -56,12 +109,14 @@ final class OkField {
 /// rest of the request.
 ///
 /// A refusal is only what the rule names: a status in [refusingStatuses],
-/// or a 2xx whose [okField] holds `false` and that names no id at
-/// [createdAt]. Every other answer that created nothing readable stops the
-/// outcome partway. There is no way to say
-/// "otherwise, nothing was created", so a wrong rule can call a named 4xx or
-/// an explicit `false` not created, and can never call a 5xx, a dropped
-/// connection or an unreadable body not created.
+/// or a 2xx whose [okField] holds `false`, that names no id at [createdAt],
+/// and whose reason is not one the [ReasonField] says may come after
+/// something was created. Every other answer that created nothing readable
+/// stops the outcome partway. There is no way to say "otherwise, nothing
+/// was created", so a wrong rule can call a named 4xx or an explicit
+/// `false` not created, and can never call a 5xx, a dropped connection or
+/// an unreadable body not created. A reason the rule lists can only move a
+/// `false` from refused to unknown.
 ///
 /// A grant for these requests keeps [keeps], derived from the rule's own
 /// paths, so the body the rule reads always holds every field it reads.
@@ -83,16 +138,19 @@ final class CreationReadingRule {
     required Iterable<RefusingStatus> refusingStatuses,
     OkField? okField,
     required JsonPath createdAt,
-  }) =>
-      switch (_fieldsReading([createdAt, ?okField?.okAt, ?okField?.reasonAt])) {
-        final fields? => CreationReadingRule._(
-          refusingStatuses,
-          okField,
-          createdAt,
-          fields,
-        ),
-        null => null,
-      };
+  }) => switch (_fieldsReading([
+    createdAt,
+    ?okField?.okAt,
+    ?okField?.reason?.at,
+  ])) {
+    final fields? => CreationReadingRule._(
+      refusingStatuses,
+      okField,
+      createdAt,
+      fields,
+    ),
+    null => null,
+  };
 
   /// What a grant for these requests keeps of a 2xx body: exactly the
   /// fields at [createdAt], and at [okField]'s paths when there is one. A
@@ -243,10 +301,23 @@ final class CreationReadingRule {
             id: id,
           );
         }
-        final reason = switch (okField.reasonAt) {
-          final at? => _text(_at(body, at)),
+        final reason = switch (okField.reason) {
+          final field? => _text(_at(body, field.at)),
           null => null,
         };
+        final mayHaveCreated = switch ((okField.reason, reason)) {
+          (final field?, final text?) => switch (SiteReason.parse(text)) {
+            final site? => field.mayHaveCreatedWhen.contains(site),
+            null => false,
+          },
+          _ => false,
+        };
+        if (mayHaveCreated) {
+          return _Unknown(
+            '$status, ${okField.okAt} false: $reason, which may come after '
+            'part of the request was carried out',
+          );
+        }
         return _Refused(
           reason == null
               ? 'refused: $status, ${okField.okAt} false'
@@ -274,8 +345,10 @@ final class CreationReadingRule {
   }
 
   /// [json] as `{"refusingStatuses": [429], "ok": {"at": ["ok"],
-  /// "reasonAt": ["error"]}, "createdAt": ["ts"]}`, with `ok` and its
-  /// `reasonAt` only when there is one. Statuses are sorted.
+  /// "reason": {"at": ["error"], "mayHaveCreatedWhen": ["fatal_error"]}},
+  /// "createdAt": ["ts"]}`, with `ok`, its `reason` and that reason's
+  /// `mayHaveCreatedWhen` each only when there is one. Statuses and
+  /// reasons are sorted.
   JsonObject toJson() => JsonObject.of({
     'refusingStatuses': [
       for (final status in refusingStatuses.toList()..sort()) status.code,
@@ -283,8 +356,15 @@ final class CreationReadingRule {
     if (okField case final okField?)
       'ok': {
         'at': encodeJsonPath(okField.okAt),
-        if (okField.reasonAt case final reasonAt?)
-          'reasonAt': encodeJsonPath(reasonAt),
+        if (okField.reason case final reason?)
+          'reason': {
+            'at': encodeJsonPath(reason.at),
+            if (reason.mayHaveCreatedWhen.isNotEmpty)
+              'mayHaveCreatedWhen': [
+                for (final site in reason.mayHaveCreatedWhen.toList()..sort())
+                  site.text,
+              ],
+          },
       },
     'createdAt': encodeJsonPath(createdAt),
   });
@@ -292,7 +372,8 @@ final class CreationReadingRule {
   /// The rule [json] holds, as [toJson] writes it. A [JsonFieldException]
   /// naming the field by its path when a field is missing, of the wrong
   /// kind or not one of these, a status is not 400 to 499 or is listed
-  /// twice, a path step is not a key (non-empty, no `@`) or a position
+  /// twice, a reason is empty, longer than [reasonLength] or listed twice,
+  /// a path step is not a key (non-empty, no `@`) or a position
   /// (not negative), or the paths are ones [of] refuses. It names fields,
   /// never what they held.
   factory CreationReadingRule.fromJson(JsonValue json) => readOrRefuse(
@@ -306,8 +387,18 @@ final class CreationReadingRule {
               final ok? => ok.asObject().strictly(
                 (ok) => OkField(
                   decodeJsonPath(ok.value('at')),
-                  reasonAt: switch (ok.valueOrNull('reasonAt')) {
-                    final at? => decodeJsonPath(at),
+                  reason: switch (ok.valueOrNull('reason')) {
+                    final reason? => reason.asObject().strictly(
+                      (reason) => ReasonField(
+                        decodeJsonPath(reason.value('at')),
+                        mayHaveCreatedWhen: switch (reason.valueOrNull(
+                          'mayHaveCreatedWhen',
+                        )) {
+                          final list? => _reasonsFrom(list),
+                          null => const <SiteReason>[],
+                        },
+                      ),
+                    ),
                     null => null,
                   },
                 ),
@@ -467,6 +558,22 @@ final class _KeptFieldTree {
     }
     return JsonFieldsToKeep.of(kept);
   }
+}
+
+Set<SiteReason> _reasonsFrom(JsonValue json) {
+  final reasons = <SiteReason>{};
+  for (final item in json.asList()) {
+    final reason =
+        SiteReason.parse(item.asString()) ??
+        (throw JsonFieldException.at(
+          item.path,
+          'a reason of 1 to 200 characters',
+        ));
+    if (!reasons.add(reason)) {
+      throw JsonFieldException.at(item.path, 'a reason not listed before');
+    }
+  }
+  return reasons;
 }
 
 Set<RefusingStatus> _statusesFrom(JsonValue json) {

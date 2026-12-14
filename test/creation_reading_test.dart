@@ -36,10 +36,19 @@ final _teams = _rule(
   createdAt: _path(['id']),
 );
 
-/// Slack: only 429 a refusal, `ok` and `error` in a 2xx, the id at `ts`.
+SiteReason _site(String text) => SiteReason.parse(text)!;
+
+/// Slack: only 429 a refusal, `ok` and `error` in a 2xx, the id at `ts`;
+/// `internal_error` and `fatal_error` may come after the message posted.
 final _slack = _rule(
   refusingStatuses: [_refusing(429)],
-  okField: OkField(_path(['ok']), reasonAt: _path(['error'])),
+  okField: OkField(
+    _path(['ok']),
+    reason: ReasonField(
+      _path(['error']),
+      mayHaveCreatedWhen: [_site('internal_error'), _site('fatal_error')],
+    ),
+  ),
   createdAt: _path(['ts']),
 );
 
@@ -75,6 +84,20 @@ List<String>? _ids(Outcome<List<CreatedId>> outcome) => switch (outcome) {
 };
 
 void main() {
+  group('SiteReason', () {
+    test('is 1 to reasonLength code units', () {
+      expect(SiteReason.parse(''), isNull);
+      expect(
+        SiteReason.parse('x' * CreationReadingRule.reasonLength),
+        isNotNull,
+      );
+      expect(
+        SiteReason.parse('x' * (CreationReadingRule.reasonLength + 1)),
+        isNull,
+      );
+    });
+  });
+
   group('RefusingStatus', () {
     test('is only 400 to 499', () {
       expect(RefusingStatus.parse(399), isNull);
@@ -253,6 +276,68 @@ void main() {
         );
       });
 
+      test('false with a reason that may have created: StoppedPartway', () {
+        for (final reason in ['internal_error', 'fatal_error']) {
+          final outcome = _slack.outcomeOf([
+            _ok('{"ok": false, "error": "$reason"}'),
+          ]);
+          expect(
+            outcome,
+            isA<StoppedPartway<List<CreatedId>>>(),
+            reason: reason,
+          );
+          final stopped = outcome as StoppedPartway<List<CreatedId>>;
+          expect(stopped.why, contains(reason));
+          expect(stopped.done, isEmpty);
+        }
+      });
+
+      test('false with a reason not listed: NothingRan, as without a list', () {
+        for (final reason in [
+          'not_in_channel',
+          'Internal_Error',
+          'internal_error ',
+          'internal',
+        ]) {
+          expect(
+            _slack.outcomeOf([
+              _ok(jsonEncode({'ok': false, 'error': reason})),
+            ]),
+            isA<NothingRan>(),
+            reason: reason,
+          );
+        }
+      });
+
+      test('a listed reason longer than the bound is never matched', () {
+        final long = 'x' * (CreationReadingRule.reasonLength + 1);
+        final rule = _rule(
+          refusingStatuses: const [],
+          okField: OkField(
+            _path(['ok']),
+            reason: ReasonField(
+              _path(['error']),
+              mayHaveCreatedWhen: [_site(long.substring(1))],
+            ),
+          ),
+          createdAt: _path(['ts']),
+        );
+        expect(
+          rule.outcomeOf([
+            _ok(jsonEncode({'ok': false, 'error': long})),
+          ]),
+          isA<NothingRan>(),
+        );
+      });
+
+      test('a reason that may have created, beside an id: the id kept', () {
+        final outcome = _slack.outcomeOf([
+          _ok('{"ok": false, "error": "internal_error", "ts": "1.2"}'),
+        ]);
+        expect(outcome, isA<StoppedPartway<List<CreatedId>>>());
+        expect(_ids(outcome), ['1.2']);
+      });
+
       test('missing or of the wrong type: StoppedPartway', () {
         for (final body in [
           '{"ts": "1.2"}',
@@ -320,6 +405,25 @@ void main() {
         final outcome = _teams.outcomeOf([_failed(403), _ok('{"id": "b"}')]);
         expect(outcome, isA<StoppedPartway<List<CreatedId>>>());
         expect(_ids(outcome), ['b']);
+      });
+
+      test('posted, then a reason that may have created: StoppedPartway', () {
+        final outcome = _slack.outcomeOf([
+          _ok('{"ok": true, "ts": "1.1"}'),
+          _ok('{"ok": false, "error": "fatal_error"}'),
+        ]);
+        expect(outcome, isA<StoppedPartway<List<CreatedId>>>());
+        expect(_ids(outcome), ['1.1']);
+      });
+
+      test('refused, then a reason that may have created: StoppedPartway', () {
+        expect(
+          _slack.outcomeOf([
+            _ok('{"ok": false, "error": "channel_not_found"}'),
+            _ok('{"ok": false, "error": "internal_error"}'),
+          ]),
+          isA<StoppedPartway<List<CreatedId>>>(),
+        );
       });
 
       test('every request a named refusal: NothingRan', () {
@@ -504,7 +608,10 @@ void main() {
         (_path(['ids', 0]), null),
         (_path(['a', 0, 0, 'b']), null),
         (_path(['a', 'b']), OkField(_path(['a']))),
-        (_path(['a']), OkField(_path(['ok']), reasonAt: _path(['a', 'b']))),
+        (
+          _path(['a']),
+          OkField(_path(['ok']), reason: ReasonField(_path(['a', 'b']))),
+        ),
         // `a` read as a list for one path and as an object for the other.
         (_path(['a', 0, 'b']), OkField(_path(['a', 'b']))),
         // The top read as a list for one path and as an object for the other.
@@ -529,7 +636,7 @@ void main() {
           refusingStatuses: const [],
           okField: OkField(
             _path(['r', 0, 'ok']),
-            reasonAt: _path(['r', 1, 'ok']),
+            reason: ReasonField(_path(['r', 1, 'ok'])),
           ),
           createdAt: _path(['r', 0, 'id']),
         ),
@@ -553,6 +660,11 @@ void main() {
           okField: OkField(_path(['ok'])),
           createdAt: _path(['messages', 0, 'id']),
         ),
+        _rule(
+          refusingStatuses: const [],
+          okField: OkField(_path(['ok']), reason: ReasonField(_path(['e']))),
+          createdAt: _path(['id']),
+        ),
       ]) {
         expect(overTheWire(rule), rule);
       }
@@ -561,14 +673,23 @@ void main() {
     test('writes statuses sorted, and paths as keys and positions', () {
       final rule = _rule(
         refusingStatuses: [_refusing(429), _refusing(400)],
-        okField: OkField(_path(['ok']), reasonAt: _path(['error'])),
+        okField: OkField(
+          _path(['ok']),
+          reason: ReasonField(
+            _path(['error']),
+            mayHaveCreatedWhen: [_site('internal_error'), _site('fatal_error')],
+          ),
+        ),
         createdAt: _path(['messages', 0, 'id']),
       );
       expect(rule.toJson(), {
         'refusingStatuses': [400, 429],
         'ok': {
           'at': ['ok'],
-          'reasonAt': ['error'],
+          'reason': {
+            'at': ['error'],
+            'mayHaveCreatedWhen': ['fatal_error', 'internal_error'],
+          },
         },
         'createdAt': ['messages', 0, 'id'],
       });
@@ -598,6 +719,28 @@ void main() {
         '{"createdAt": ["id"]}': 'refusingStatuses',
         '{"refusingStatuses": [], "createdAt": ["id"], "ok": {}}': 'ok.at',
         '{"refusingStatuses": [], "createdAt": []}': 'kept JSON fields',
+        '{"refusingStatuses": [], "createdAt": ["id"], '
+                '"ok": {"at": ["ok"], "reason": {}}}':
+            'ok.reason.at',
+        '{"refusingStatuses": [], "createdAt": ["id"], '
+                '"ok": {"at": ["ok"], "reason": {"at": ["e"], '
+                '"mayHaveCreatedWhen": [""]}}}':
+            'ok.reason.mayHaveCreatedWhen[0]',
+        '{"refusingStatuses": [], "createdAt": ["id"], '
+                '"ok": {"at": ["ok"], "reason": {"at": ["e"], '
+                '"mayHaveCreatedWhen": ["a", "a"]}}}':
+            'ok.reason.mayHaveCreatedWhen[1]',
+        '{"refusingStatuses": [], "createdAt": ["id"], '
+                '"ok": {"at": ["ok"], "reason": {"at": ["e"], '
+                '"mayHaveCreatedWhen": [1]}}}':
+            'ok.reason.mayHaveCreatedWhen[0]',
+        '{"refusingStatuses": [], "createdAt": ["id"], '
+                '"ok": {"at": ["ok"], "reason": {"at": ["e"], '
+                '"mayHaveCreatedWhen": "a"}}}':
+            'ok.reason.mayHaveCreatedWhen',
+        '{"refusingStatuses": [], "createdAt": ["id"], '
+                '"ok": {"at": ["ok"], "reason": {"at": ["id", "x"]}}}':
+            'kept JSON fields',
         '{"refusingStatuses": [], "createdAt": ["a", "b"], '
                 '"ok": {"at": ["a"]}}':
             'kept JSON fields',
@@ -619,12 +762,36 @@ void main() {
         ),
         isNot(contains('secretKey')),
       );
+      expect(
+        refusal(
+          '{"refusingStatuses": [], "createdAt": ["id"], '
+          '"ok": {"at": ["ok"], "reason": {"at": ["e"], "secretKey": 1}}}',
+        ),
+        isNot(contains('secretKey')),
+      );
+      // The 0.10 shape: one reasonAt beside `at`.
+      expect(
+        refusal(
+          '{"refusingStatuses": [], "createdAt": ["id"], '
+          '"ok": {"at": ["ok"], "reasonAt": ["error"]}}',
+        ),
+        isNotNull,
+      );
     });
 
     test('never repeats a refused value', () {
       expect(
         refusal('{"refusingStatuses": [], "createdAt": ["tok@en"]}'),
         isNot(contains('tok@en')),
+      );
+      final long = 'tok' * 100;
+      expect(
+        refusal(
+          '{"refusingStatuses": [], "createdAt": ["id"], '
+          '"ok": {"at": ["ok"], "reason": {"at": ["e"], '
+          '"mayHaveCreatedWhen": ["$long"]}}}',
+        ),
+        isNot(contains('tok')),
       );
     });
   });

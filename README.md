@@ -47,8 +47,10 @@ A web request, from proposal to response.
   something, such as the messages of one reply, as one
   `Outcome<List<CreatedId>>` (`outcomeOf`). A grant carries it as data:
   which 4xx statuses are a refusal (`RefusingStatus`, never a 5xx), an
-  optional `OkField` for a site that refuses with a 2xx and `"ok": false`,
-  and the `JsonPath` to the created id. Only refusals it names and
+  optional `OkField` for a site that refuses with a 2xx and `"ok": false`
+  (with an optional `ReasonField`: where the site's reason is, and the
+  `SiteReason`s, such as Slack's `internal_error`, that mean it may have
+  created something anyway), and the `JsonPath` to the created id. Only refusals it names and
   requests the driver never sent, with nothing created, are `NothingRan`;
   anything else that created nothing readable is `StoppedPartway`, with
   every id that was read. Its `keeps` is

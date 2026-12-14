@@ -292,19 +292,22 @@ final class CreationReadingRule {
         );
       }
       if (!ok.asBoolean()) {
-        // A refusal that names an id contradicts itself; it may have
-        // created what it names.
-        if (id != null) {
-          return _Unknown(
-            '$status, ${okField.okAt} false beside an id',
-            id: id,
-          );
-        }
         final field = okField.reason;
         final reason = switch (field) {
           final field? => _text(_at(body, field.at)),
           null => null,
         };
+        // A refusal that names an id contradicts itself; it may have
+        // created what it names, whatever reason it gives.
+        if (id != null) {
+          return _Unknown(
+            reason == null
+                ? '$status, ${okField.okAt} false beside an id'
+                : '$status, ${okField.okAt} false beside an id: '
+                      '${_clipped(reason)}',
+            id: id,
+          );
+        }
         // The whole reason is matched, never a cut one: a long unknown
         // reason must not match a listed one it begins with.
         final refused = switch ((field, reason)) {

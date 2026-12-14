@@ -383,12 +383,16 @@ void main() {
         );
       });
 
-      test('a reason not listed, beside an id: the id kept', () {
+      test('false beside an id, even with a listed reason: the id kept', () {
         final outcome = _slack.outcomeOf([
-          _ok('{"ok": false, "error": "internal_error", "ts": "1.2"}'),
+          _ok('{"ok": false, "error": "channel_not_found", "ts": "1.2"}'),
         ]);
         expect(outcome, isA<StoppedPartway<List<CreatedId>>>());
         expect(_ids(outcome), ['1.2']);
+        expect(
+          (outcome as StoppedPartway<List<CreatedId>>).why,
+          contains('false beside an id: channel_not_found'),
+        );
       });
 
       test('missing or of the wrong type: StoppedPartway', () {
@@ -467,6 +471,13 @@ void main() {
         ]);
         expect(outcome, isA<StoppedPartway<List<CreatedId>>>());
         expect(_ids(outcome), ['1.1']);
+        expect(
+          (outcome as StoppedPartway<List<CreatedId>>).why,
+          contains(
+            'request 2: 200, \$.ok false: fatal_error, '
+            'not a reason the rule names a refusal',
+          ),
+        );
       });
 
       test('refused, then a reason not listed: StoppedPartway', () {
@@ -834,7 +845,7 @@ void main() {
         ),
         isNot(contains('secretKey')),
       );
-      // The 0.10 shape: one reasonAt beside `at`.
+      // An unknown key in ok is refused, not ignored.
       expect(
         refusal(
           '{"refusingStatuses": [], "createdAt": ["id"], '

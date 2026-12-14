@@ -51,13 +51,12 @@ A web request, from proposal to response.
   (with an optional `ReasonField`: where the site's reason is, and the
   `SiteReason`s, such as Slack's `channel_not_found`, that mean it created
   nothing; any other `false` is unknown), and the `JsonPath` to the
-  created id. Only refusals it names and
-  requests the driver never sent, with nothing created, are `NothingRan`;
-  anything else that created nothing readable is `StoppedPartway`, with
-  every id that was read. Its `keeps` is
-  the `KeepsJsonFields` its grant keeps, derived from its own paths, so the
-  two can't disagree. Its JSON is `toJson` / `fromJson`, read strictly with
-  checked_json.
+  created id. Only refusals it names and requests the driver never sent,
+  with nothing created, are `NothingRan`; anything else that created
+  nothing readable is `StoppedPartway`, with every id that was read. Its
+  `keeps` is the `KeepsJsonFields` its grant keeps, derived from its own
+  paths, so the two can't disagree. Its JSON is `toJson` / `fromJson`,
+  read strictly with checked_json.
 
 `encodeX` / `decodeX` carry the others as JSON. A decoder takes a
 checked_json `JsonValue`, so read the field from its entry

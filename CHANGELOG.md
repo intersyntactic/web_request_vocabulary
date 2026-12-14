@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.10.1
+
+- `CreationReadingRule.outcomeOf` carries `whatWouldFixIt` (is_outcome_vocabulary
+  0.4.0) into the outcome it combines, where it used to drop it. With one
+  request it is passed through. With several, it is kept only when every
+  request that created nothing or may have gives the same one. When they
+  differ, or any gives none, it is null: no one fix would get the batch
+  through. A request that created something doesn't count, and one whose
+  response was read as refused or unknown gives none.
+
 ## 0.10.0
 
 **Breaking:** every `decodeX` takes a checked_json `JsonValue` and nothing

@@ -1,5 +1,27 @@
 # Changelog
 
+## 0.11.0
+
+**Breaking:** `OkField(okAt, reasonAt:)` is `OkField(okAt, reason:)`, where
+`reason` is a `ReasonField(at, refusedWhen:)`. In JSON, `ok`'s
+`"reasonAt": [...]` is `"reason": {"at": [...], "refusedWhen": [...]}`,
+and a rule in the 0.10 shape is refused.
+
+- A 2xx `false` at the `OkField`, with no id, is a refusal (`NothingRan`)
+  only when its reason is one the `ReasonField` lists in `refusedWhen`.
+  Any other reason, no reason, or no `ReasonField` at all is read as
+  unknown (`StoppedPartway`), where 0.10 read every such `false` as a
+  refusal. So a reason the site adds later, or one it documents as coming
+  after part of the request ran (Slack's `internal_error`), never lets a
+  retry post a message twice. This matches `refusingStatuses`: the rule
+  lists what it is sure of, and the rest is unknown.
+- `refusedWhen` is always written, `[]` when empty, and required when
+  read, as `refusingStatuses` is. An empty list still says where the
+  reason is, so the outcome's `why` carries it.
+- `SiteReason` is 1 to `CreationReadingRule.reasonLength` (200) UTF-16
+  code units, built only by `parse`. A listed reason matches a body's
+  whole reason exactly, never a cut one.
+
 ## 0.10.1
 
 - `CreationReadingRule.outcomeOf` carries `whatWouldFixIt` (is_outcome_vocabulary

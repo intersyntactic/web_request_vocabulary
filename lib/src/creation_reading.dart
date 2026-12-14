@@ -129,10 +129,16 @@ final class CreationReadingRule {
   /// A response that came after a redirect is never read: its body is
   /// another site's, not the one this rule describes. The outcome carries
   /// ids and reasons, never a body.
+  ///
+  /// Its `whatWouldFixIt` is the one every request that created nothing or
+  /// may have gave, and null when they differ or any gave none: one fix
+  /// that would get every failed request through, or no claim. A request
+  /// whose response was read as refused or unknown gives none.
   Outcome<List<CreatedId>> outcomeOf(List<Outcome<WebResponse>> sent) {
     if (sent.isEmpty) return const NothingRan('no request was sent');
     final created = <CreatedId>[];
     final notCreated = <String>[];
+    final fixes = <WhatWouldFixIt?>{};
     var anyUnknown = false;
     for (final (i, outcome) in sent.indexed) {
       final step = sent.length == 1 ? '' : 'request ${i + 1}: ';
@@ -153,21 +159,35 @@ final class CreationReadingRule {
           },
         ),
       };
+      final fix = switch (outcome) {
+        NothingRan(:final whatWouldFixIt) ||
+        StoppedPartway(:final whatWouldFixIt) => whatWouldFixIt,
+        Ran() => null,
+      };
       switch (read) {
         case _Created(:final id):
           created.add(id);
         case _Refused(:final why):
           notCreated.add('$step$why');
+          fixes.add(fix);
         case _Unknown(:final why, :final id):
           if (id != null) created.add(id);
           notCreated.add('$step$why');
+          fixes.add(fix);
           anyUnknown = true;
       }
     }
     if (notCreated.isEmpty) return Ran(List.unmodifiable(created));
     final why = notCreated.join('; ');
-    if (created.isEmpty && !anyUnknown) return NothingRan(why);
-    return StoppedPartway(why: why, done: List.unmodifiable(created));
+    final whatWouldFixIt = fixes.length == 1 ? fixes.single : null;
+    if (created.isEmpty && !anyUnknown) {
+      return NothingRan(why, whatWouldFixIt: whatWouldFixIt);
+    }
+    return StoppedPartway(
+      why: why,
+      done: List.unmodifiable(created),
+      whatWouldFixIt: whatWouldFixIt,
+    );
   }
 
   _Reading _read(WebResponse response) {

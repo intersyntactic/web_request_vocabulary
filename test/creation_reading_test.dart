@@ -383,6 +383,64 @@ void main() {
     });
   });
 
+  group('whatWouldFixIt', () {
+    const waitRefused = NothingRan(
+      'rate limited',
+      whatWouldFixIt: WhatWouldFixIt.wait,
+    );
+    const setupRefused = NothingRan(
+      'key revoked',
+      whatWouldFixIt: WhatWouldFixIt.changeSetup,
+    );
+    const waitStopped = StoppedPartway<WebResponse>(
+      why: 'overloaded',
+      done: null,
+      whatWouldFixIt: WhatWouldFixIt.wait,
+    );
+
+    WhatWouldFixIt? fixOf(Outcome<List<CreatedId>> outcome) =>
+        switch (outcome) {
+          NothingRan(:final whatWouldFixIt) => whatWouldFixIt,
+          StoppedPartway(:final whatWouldFixIt) => whatWouldFixIt,
+          Ran() => fail('ran: no whatWouldFixIt'),
+        };
+
+    test('one request: passed through, whichever outcome it was', () {
+      expect(fixOf(_teams.outcomeOf([waitRefused])), WhatWouldFixIt.wait);
+      expect(fixOf(_teams.outcomeOf([waitStopped])), WhatWouldFixIt.wait);
+      expect(fixOf(_teams.outcomeOf([_timedOut])), isNull);
+    });
+
+    test('every failed request agrees: kept', () {
+      expect(
+        fixOf(_teams.outcomeOf([waitRefused, waitStopped])),
+        WhatWouldFixIt.wait,
+      );
+    });
+
+    test('a request that created something does not count against it', () {
+      final outcome = _teams.outcomeOf([
+        _ok('{"id": "a"}', code: 201),
+        waitRefused,
+      ]);
+      expect(_ids(outcome), ['a']);
+      expect(fixOf(outcome), WhatWouldFixIt.wait);
+    });
+
+    test('failed requests that differ: none, not one picked', () {
+      expect(fixOf(_teams.outcomeOf([waitRefused, setupRefused])), isNull);
+      expect(fixOf(_teams.outcomeOf([setupRefused, waitRefused])), isNull);
+    });
+
+    test('a failed request that gives none: none', () {
+      expect(fixOf(_teams.outcomeOf([waitRefused, _timedOut])), isNull);
+    });
+
+    test('a response read as refused gives none', () {
+      expect(fixOf(_teams.outcomeOf([waitRefused, _failed(403)])), isNull);
+    });
+  });
+
   group('keeps', () {
     /// [body] as the driver hands it on under [rule]'s own keep.
     Outcome<WebResponse> keptBy(CreationReadingRule rule, String body) =>

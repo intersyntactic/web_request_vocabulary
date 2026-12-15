@@ -15,6 +15,8 @@ and a rule in the 0.10 shape is refused.
   after part of the request ran (Slack's `internal_error`), never lets a
   retry post a message twice. This matches `refusingStatuses`: the rule
   lists what it is sure of, and the rest is unknown.
+- A 2xx `false` beside an id stays `StoppedPartway` with the id kept,
+  whatever its reason, and its `why` now says the reason.
 - `refusedWhen` is always written, `[]` when empty, and required when
   read, as `refusingStatuses` is. An empty list still says where the
   reason is, so the outcome's `why` carries it.

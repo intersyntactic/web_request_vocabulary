@@ -225,6 +225,23 @@ void main() {
       }
     });
 
+    test('a refusal in a body checked_json refuses is never NothingRan', () {
+      for (final extra in [
+        '"n": 9007199254740993',
+        r'"x": "￿"',
+        r'"x": "\uDEAD"',
+      ]) {
+        final outcome = _slack.outcomeOf([
+          _ok('{"ok": false, "error": "channel_not_found", $extra}'),
+        ]);
+        expect(outcome, isA<StoppedPartway<List<CreatedId>>>(), reason: extra);
+        expect(
+          (outcome as StoppedPartway).why,
+          '200 with a body that is not JSON checked_json reads',
+        );
+      }
+    });
+
     test('a 2xx with no text body kept: StoppedPartway', () {
       for (final body in [
         const NoBody(),

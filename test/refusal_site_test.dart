@@ -60,44 +60,26 @@ final class _BuilderFinder extends RecursiveAstVisitor<void> {
 CompilationUnit _parse(String source) =>
     parseString(content: source, throwIfDiagnostics: true).unit;
 
-/// The checked_json calls that take a refusal's phrase as a `String`, and
-/// that phrase's position among their positional arguments.
-const _wantedAt = {'asParsed': 1, 'at': 1, 'parsed': 2, 'parsedOrNull': 2};
-
-/// The boundary's functions, where the phrase may be `wanted.phrase`.
-const _boundary = {'readOrRefuse', 'parsedOrRefuse'};
-
-/// Whether [expression] is a plain string literal, adjacent pieces
-/// included.
-bool _isLiteral(AstNode argument) => switch (argument) {
-  SimpleStringLiteral() => true,
-  AdjacentStrings(:final strings) => strings.every(
-    (s) => s is SimpleStringLiteral,
-  ),
-  _ => false,
-};
-
-/// Every call in [source] that hands a refusal a phrase that is not a
-/// plain string literal, or a `JsonFieldException.at` whose path is not a
-/// value's own (`x.path`, or the `where` a `decodedFields` read gives), as
-/// its source text. Inside the boundary's own functions the phrase may be
-/// its `wanted` parameter's `phrase`.
-List<String> refusalArgumentsNotChosenByCode(String source) {
+/// Every `JsonFieldException.at` in [source] whose path is not a value's
+/// own (`x.path`, or the `where` a `decodedFields` read gives), as its
+/// source text. Its phrase needs no check here: a `WantedPhrase`'s text is
+/// a constant, which checked_json's analyzer warning holds.
+List<String> refusalPathsNotAValues(String source) {
   final found = <String>[];
-  _parse(source).accept(_WantedFinder(found));
+  _parse(source).accept(_PathFinder(found));
   return found;
 }
 
-final class _WantedFinder extends RecursiveAstVisitor<void> {
-  _WantedFinder(this.found);
+final class _PathFinder extends RecursiveAstVisitor<void> {
+  _PathFinder(this.found);
 
   final List<String> found;
 
   @override
   void visitMethodInvocation(MethodInvocation node) {
-    final position = _wantedAt[node.methodName.name];
-    if (position != null) {
-      _check(node, node.methodName.name, node.argumentList.arguments, position);
+    if (node.target case SimpleIdentifier(name: 'JsonFieldException')
+        when node.methodName.name == 'at') {
+      _check(node, node.argumentList.arguments);
     }
     super.visitMethodInvocation(node);
   }
@@ -109,46 +91,24 @@ final class _WantedFinder extends RecursiveAstVisitor<void> {
     final type = node.constructorName.type;
     if (type.importPrefix?.name.lexeme == 'JsonFieldException' &&
         type.name.lexeme == 'at') {
-      _check(node, 'at', node.argumentList.arguments, _wantedAt['at']!);
+      _check(node, node.argumentList.arguments);
     }
     super.visitInstanceCreationExpression(node);
   }
 
-  void _check(
-    AstNode node,
-    String name,
-    List<AstNode> arguments,
-    int position,
-  ) {
-    final enclosing = node
-        .thisOrAncestorOfType<FunctionDeclaration>()
-        ?.name
-        .lexeme;
-    final ok =
-        arguments.length > position &&
-        (_isLiteral(arguments[position]) ||
-            switch (arguments[position]) {
-              PrefixedIdentifier(
-                prefix: SimpleIdentifier(name: 'wanted'),
-                identifier: SimpleIdentifier(name: 'phrase'),
-              ) =>
-                _boundary.contains(enclosing),
-              _ => false,
-            });
-    // The path a refusal names is a value's own, never one extended
-    // with a key the code was handed.
-    final pathOk =
-        name != 'at' ||
-        switch (arguments.firstOrNull) {
-          PrefixedIdentifier(
-            prefix: SimpleIdentifier(),
-            identifier: SimpleIdentifier(name: 'path'),
-          ) =>
-            true,
-          SimpleIdentifier(name: 'where') => true,
-          _ => false,
-        };
-    if (!ok || !pathOk) found.add(node.toSource());
+  /// The path a refusal names is a value's own, never one extended with a
+  /// key the code was handed.
+  void _check(AstNode node, List<AstNode> arguments) {
+    final pathOk = switch (arguments.firstOrNull) {
+      PrefixedIdentifier(
+        prefix: SimpleIdentifier(),
+        identifier: SimpleIdentifier(name: 'path'),
+      ) =>
+        true,
+      SimpleIdentifier(name: 'where') => true,
+      _ => false,
+    };
+    if (!pathOk) found.add(node.toSource());
   }
 }
 
@@ -298,47 +258,26 @@ void main() {
     );
   });
 
-  test(
-    'a phrase that is not a literal, or a path not a value\'s, is found',
-    () {
-      expect(
-        refusalArgumentsNotChosenByCode(r'''
-        T readOrRefuse<T>(JsonValue json, Kind wanted, T Function() read) =>
-            throw JsonFieldException.at(json.path, wanted.phrase);
-        T parsedOrRefuse<T>(JsonValue json, Kind wanted) =>
-            json.asParsed(Origin.parse, wanted.phrase);
-        void ok(JsonValue json, JsonValue site, RecordingJsonReader r) {
-          json.asParsed(Origin.parse, 'two ' 'parts');
-          JsonFieldException.at(json.path, 'plain');
-          JsonFieldException.at(site.path, 'plain');
-          JsonFieldException.at(where, 'plain');
-          r.parsed('k', Origin.parse, 'plain');
-          r.parsedOrNull('k', Origin.parse, 'plain');
+  test('a refusal at a path that is not a value\'s is found', () {
+    expect(
+      refusalPathsNotAValues(r'''
+        void ok(JsonValue json, JsonValue site) {
+          JsonFieldException.at(json.path, const WantedPhrase('plain'));
+          JsonFieldException.at(site.path, const WantedPhrase('plain'));
+          JsonFieldException.at(where, const WantedPhrase('plain'));
+          json.asParsed(Origin.parse, const WantedPhrase('plain'));
         }
-        void bad(JsonValue json, String raw, Kind wanted, RecordingJsonReader r) {
-          json.asParsed(Origin.parse, raw);
-          json.asParsed(Origin.parse, 'not $raw');
-          json.asParsed(Origin.parse, wanted.phrase);
-          JsonFieldException.at(json.path, raw);
-          JsonFieldException.at(json.path);
-          JsonFieldException.at(json.path.named(raw), 'plain');
-          JsonFieldException.at(other, 'plain');
-          r.parsed('k', Origin.parse, raw);
+        void bad(JsonValue json, String raw) {
+          JsonFieldException.at(json.path.named(raw), const WantedPhrase('p'));
+          JsonFieldException.at(other, const WantedPhrase('p'));
         }
       '''),
-        unorderedEquals([
-          'json.asParsed(Origin.parse, raw)',
-          "json.asParsed(Origin.parse, 'not \$raw')",
-          'json.asParsed(Origin.parse, wanted.phrase)',
-          'JsonFieldException.at(json.path, raw)',
-          'JsonFieldException.at(json.path)',
-          "JsonFieldException.at(json.path.named(raw), 'plain')",
-          "JsonFieldException.at(other, 'plain')",
-          "r.parsed('k', Origin.parse, raw)",
-        ]),
-      );
-    },
-  );
+      unorderedEquals([
+        "JsonFieldException.at(json.path.named(raw), const WantedPhrase('p'))",
+        "JsonFieldException.at(other, const WantedPhrase('p'))",
+      ]),
+    );
+  });
 
   test('lib/ throws nothing but a JsonFieldException', () {
     expect([
@@ -367,23 +306,22 @@ void main() {
 
   test('a refusal built with new or const is inspected too', () {
     expect(
-      refusalArgumentsNotChosenByCode(r'''
-        void bad(JsonValue json, String raw) {
-          throw new JsonFieldException.at(json.path, raw);
+      refusalPathsNotAValues(r'''
+        void bad(String raw) {
+          throw new JsonFieldException.at(other, raw);
         }
         void ok(JsonValue json) {
-          throw new JsonFieldException.at(json.path, 'plain');
+          throw const JsonFieldException.at(json.path, WantedPhrase('p'));
         }
       '''),
-      ['new JsonFieldException.at(json.path, raw)'],
+      ['new JsonFieldException.at(other, raw)'],
     );
   });
 
-  test('every refusal in lib/ is handed a value\'s path and a literal '
-      'phrase', () {
+  test('every refusal in lib/ is at a value\'s own path', () {
     expect([
       for (final file in _libFiles())
-        ...refusalArgumentsNotChosenByCode(file.readAsStringSync()),
+        ...refusalPathsNotAValues(file.readAsStringSync()),
     ], isEmpty);
   });
 
@@ -441,6 +379,8 @@ void main() {
       examined,
       unorderedEquals([
         'CreationReadingRule.fromJson',
+        'ChangingRequests.fromJson',
+        'WebFetch.fromJson',
         'decodeMethod',
         'decodeContentType',
         'decodeRequestBody',

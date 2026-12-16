@@ -1,5 +1,29 @@
 # Changelog
 
+## 0.12.0
+
+**Breaking:** on checked_json ^0.7.2, is_outcome_vocabulary ^0.5.0 and
+is_web_address_vocabulary ^0.4.0, whose types this package's API holds.
+
+- A JSON form read or written here refuses a whole number from 2^53 to
+  1e21 in size, and text holding a lone surrogate or a noncharacter, as
+  checked_json 0.7 does. A `RequestBody` holding such text is refused.
+- Text from the site (a `TextBody`, a `CreatedId`, an
+  `UnsuccessfulResponse`'s `refusedBecause`) holding such text is refused
+  too when written as JSON, so the driver replaces each such character
+  with U+FFFD before building one. This package changes no text itself.
+- `CreationReadingRule.outcomeOf` reads a 2xx body checked_json refuses
+  as unknown (`StoppedPartway`), never as a refusal, with the why `200
+  with a body that is not JSON checked_json reads`. A body holding a
+  number from 2^53 up, such as a 64-bit id sent as a number, is one.
+- `JsonObject`s written here, such as `CreationReadingRule.toJson`'s, keep
+  their keys sorted.
+- `WebFetch` (a GET a tool asks for) and `ChangingRequests` (one or more
+  requests that change something, none a GET) move here from
+  is_flight_rules, with the same JSON. Each `fromJson` takes the
+  `JsonValue` it reads and refuses with a `JsonFieldException` at that
+  value's path, where is_flight_rules threw a `FormatException`.
+
 ## 0.11.0
 
 **Breaking:** `OkField(okAt, reasonAt:)` is `OkField(okAt, reason:)`, where

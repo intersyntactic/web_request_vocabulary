@@ -6,24 +6,26 @@ import 'package:checked_json/checked_json.dart';
 /// refusal uses for it. A decoder's phrase can come only from here, so no
 /// caller can hand one text of its own.
 enum DecodedValueKind {
-  method('a method'),
-  contentType('a media type'),
-  requestBody('a request body'),
-  proposedRequest('a proposed request'),
-  grantedRequest('a granted request'),
-  redirectRule('a redirect rule'),
-  bodyToKeep('a body to keep'),
-  responseBodyRule('a response body rule'),
-  jsonPath('a JSON path'),
-  responseBody('a response body'),
-  webResponse('a web response'),
-  redirectNotFollowed('a redirect not followed'),
-  creationReadingRule('a creation reading rule');
+  method(WantedPhrase('a method')),
+  contentType(WantedPhrase('a media type')),
+  requestBody(WantedPhrase('a request body')),
+  proposedRequest(WantedPhrase('a proposed request')),
+  grantedRequest(WantedPhrase('a granted request')),
+  redirectRule(WantedPhrase('a redirect rule')),
+  bodyToKeep(WantedPhrase('a body to keep')),
+  responseBodyRule(WantedPhrase('a response body rule')),
+  jsonPath(WantedPhrase('a JSON path')),
+  responseBody(WantedPhrase('a response body')),
+  webResponse(WantedPhrase('a web response')),
+  redirectNotFollowed(WantedPhrase('a redirect not followed')),
+  creationReadingRule(WantedPhrase('a creation reading rule')),
+  changingRequests(WantedPhrase('requests that change something')),
+  webFetch(WantedPhrase('a web fetch'));
 
   const DecodedValueKind(this.phrase);
 
   /// What a refusal says the value should have been: `a method`.
-  final String phrase;
+  final WantedPhrase phrase;
 }
 
 /// What [read] returns, reading [json]. A [JsonFieldException] is passed

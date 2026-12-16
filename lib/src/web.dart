@@ -79,6 +79,8 @@ final class ContentType {
 /// What a [ProposedRequest] sends: [text], as [contentType]. A request
 /// carries no other header of the caller's; the driver sets `host` from
 /// the address and `authorization` from the sign-in.
+/// A [text] holding a lone surrogate or a noncharacter is refused when
+/// written as JSON or read back, as checked_json refuses it.
 final class RequestBody {
   const RequestBody(this.text, this.contentType);
 
@@ -624,6 +626,10 @@ final class NoBody extends ResponseBody {
 /// as UTF-8, a leading byte order mark included; under [KeepsJsonFields],
 /// only the named fields, encoded again as JSON, with no byte order mark,
 /// plus `@morePages` when the rule [KeepsJsonFields.keepsWhetherMorePages].
+///
+/// The site's text: JSON written from it is refused when it holds a lone
+/// surrogate or a noncharacter, so the driver replaces each with U+FFFD
+/// before building one.
 final class TextBody extends ResponseBody {
   const TextBody(this.text);
 
@@ -709,6 +715,8 @@ sealed class WebResponse {
 /// The id a destination gave what a request created, such as a message's
 /// id or a new resource's path, in the destination's own form, which only
 /// that destination's API defines. Never empty.
+/// Like a [TextBody]'s text, the driver replaces a lone surrogate or a
+/// noncharacter in it with U+FFFD before building one.
 final class CreatedId {
   const CreatedId._(this.value);
 
@@ -760,6 +768,9 @@ final class RedirectNotFollowedResponse extends WebResponse {
 /// A 1xx, 4xx or 5xx answer. [refusedBecause] is why, in the site's own
 /// words, so a reader can say why without a log only the driver's host can
 /// see. No body is kept.
+///
+/// Like a [TextBody]'s text, the driver replaces a lone surrogate or a
+/// noncharacter in [refusedBecause] with U+FFFD before building one.
 final class UnsuccessfulResponse extends WebResponse {
   UnsuccessfulResponse(
     this.status, {

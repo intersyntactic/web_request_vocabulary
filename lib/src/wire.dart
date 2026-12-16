@@ -100,12 +100,12 @@ GrantedRequest decodeGrantedRequest(JsonValue json) => readOrRefuse(
     if (keeps.pairsWith(proposed.keep)) {
       throw JsonFieldException.at(
         redirectsJson.path,
-        'a rule this request can be granted under',
+        const WantedPhrase('a rule this request can be granted under'),
       );
     }
     throw JsonFieldException.at(
       keepsJson.path,
-      'a rule this request can be granted under',
+      const WantedPhrase('a rule this request can be granted under'),
     );
   }),
 );
@@ -116,7 +116,11 @@ ProposedRequest _proposedFrom(RecordingJsonReader r) {
   final origin = decodeOrigin(r.value('origin'));
   final method = r.has('method') ? decodeMethod(r.value('method')) : Method.get;
   final path = r.has('path') ? decodeWebPath(r.value('path')) : WebPath.root;
-  final signIn = r.parsedOrNull('signIn', SignIn.parse, 'a sign-in');
+  final signIn = r.parsedOrNull(
+    'signIn',
+    SignIn.parse,
+    const WantedPhrase('a sign-in'),
+  );
   final bodyJson = r.valueOrNull('body');
   final body = bodyJson == null ? null : decodeRequestBody(bodyJson);
   final keep = r.has('keep')
@@ -136,7 +140,7 @@ ProposedRequest _proposedFrom(RecordingJsonReader r) {
       if (bodyJson != null) {
         throw JsonFieldException.at(
           bodyJson.path,
-          'absent, since a GET carries no body',
+          const WantedPhrase('absent, since a GET carries no body'),
         );
       }
       return ProposedRequest.get(
@@ -197,13 +201,22 @@ RedirectsTo _redirectsTo(JsonValue json) {
   for (final site in json.asList()) {
     final https =
         HttpsOrigin.of(decodeOrigin(site)) ??
-        (throw JsonFieldException.at(site.path, 'an https site'));
+        (throw JsonFieldException.at(
+          site.path,
+          const WantedPhrase('an https site'),
+        ));
     if (!sites.add(https)) {
-      throw JsonFieldException.at(site.path, 'a site not listed before');
+      throw JsonFieldException.at(
+        site.path,
+        const WantedPhrase('a site not listed before'),
+      );
     }
   }
   return RedirectsTo.of(sites) ??
-      (throw JsonFieldException.at(json.path, 'a list of one site or more'));
+      (throw JsonFieldException.at(
+        json.path,
+        const WantedPhrase('a list of one site or more'),
+      ));
 }
 
 // BodyToKeep
@@ -262,7 +275,7 @@ bool _keepsWhetherMorePages(RecordingJsonReader r) {
   if (!r.has('morePages')) return false;
   final flag = r.value('morePages');
   if (flag case JsonBoolean(value: true)) return true;
-  throw JsonFieldException.at(flag.path, 'true, or absent');
+  throw JsonFieldException.at(flag.path, const WantedPhrase('true, or absent'));
 }
 
 /// A non-empty object of names, each holding `true` or nested fields. Its
@@ -275,18 +288,29 @@ JsonFieldsToKeep _fields(JsonValue json) =>
         JsonFieldName.parse(key) ??
                 (throw JsonFieldException.at(
                   where,
-                  'a field name that is not empty and holds no "@"',
+                  const WantedPhrase(
+                    'a field name that is not empty and holds no "@"',
+                  ),
                 )):
             value,
     }) ??
-    (throw JsonFieldException.at(json.path, 'an object of one field or more'));
+    (throw JsonFieldException.at(
+      json.path,
+      const WantedPhrase('an object of one field or more'),
+    ));
 
 /// `true` for a scalar, or an object of nested fields.
 KeptJsonValue _keptValue(JsonValue json) => switch (json) {
   JsonBoolean(value: true) => const KeptScalar(),
   JsonObject() => _fields(json),
-  JsonBoolean() || JsonList() || JsonString() || JsonNumber() || JsonNull() =>
-    throw JsonFieldException.at(json.path, 'true or an object of fields'),
+  JsonBoolean() ||
+  JsonList() ||
+  JsonString() ||
+  JsonNumber() ||
+  JsonNull() => throw JsonFieldException.at(
+    json.path,
+    const WantedPhrase('true or an object of fields'),
+  ),
 };
 
 // JsonPath
@@ -313,16 +337,22 @@ JsonPathStep _jsonPathStep(JsonValue json) => switch (json) {
   JsonString() => JsonKey(
     json.asParsed(
       JsonFieldName.parse,
-      'a key that is not empty and holds no "@"',
+      const WantedPhrase('a key that is not empty and holds no "@"'),
     ),
   ),
   JsonNumber() =>
     JsonIndex.of(json.asInteger()) ??
-        (throw JsonFieldException.at(json.path, 'a position, 0 or more')),
+        (throw JsonFieldException.at(
+          json.path,
+          const WantedPhrase('a position, 0 or more'),
+        )),
   JsonObject() ||
   JsonList() ||
   JsonBoolean() ||
-  JsonNull() => throw JsonFieldException.at(json.path, 'a key or a position'),
+  JsonNull() => throw JsonFieldException.at(
+    json.path,
+    const WantedPhrase('a key or a position'),
+  ),
 };
 
 // ResponseBody
@@ -362,7 +392,7 @@ ResponseBody decodeResponseBody(JsonValue json) => readOrRefuse(
       _ResponseBodyKind.text => TextBody(r.string('text')),
       // base64Decode's FormatException holds the text; parsed drops it.
       _ResponseBodyKind.bytes => BytesBody(
-        r.parsed('base64', base64Decode, 'base64'),
+        r.parsed('base64', base64Decode, const WantedPhrase('base64')),
       ),
       _ResponseBodyKind.notJson => const BodyNotJson(),
       _ResponseBodyKind.doesNotFitFields => BodyDoesNotFitFields(
@@ -418,9 +448,16 @@ WebResponse decodeWebResponse(JsonValue json) => readOrRefuse(
           final SuccessfulStatus s => s,
           RedirectStatus() ||
           UnsuccessfulStatus() ||
-          null => throw JsonFieldException.at(statusJson.path, 'a 2xx status'),
+          null => throw JsonFieldException.at(
+            statusJson.path,
+            const WantedPhrase('a 2xx status'),
+          ),
         },
-        created: r.parsedOrNull('created', CreatedId.parse, 'a created id'),
+        created: r.parsedOrNull(
+          'created',
+          CreatedId.parse,
+          const WantedPhrase('a created id'),
+        ),
         body: r.has('body')
             ? decodeResponseBody(r.value('body'))
             : const NoBody(),
@@ -431,7 +468,10 @@ WebResponse decodeWebResponse(JsonValue json) => readOrRefuse(
           final RedirectStatus s => s,
           SuccessfulStatus() ||
           UnsuccessfulStatus() ||
-          null => throw JsonFieldException.at(statusJson.path, 'a 3xx status'),
+          null => throw JsonFieldException.at(
+            statusJson.path,
+            const WantedPhrase('a 3xx status'),
+          ),
         },
         decodeRedirectNotFollowed(r.value('notFollowed')),
         redirects: redirects,
@@ -443,7 +483,7 @@ WebResponse decodeWebResponse(JsonValue json) => readOrRefuse(
           RedirectStatus() ||
           null => throw JsonFieldException.at(
             statusJson.path,
-            'a 1xx, 4xx or 5xx status',
+            const WantedPhrase('a 1xx, 4xx or 5xx status'),
           ),
         },
         refusedBecause: r.stringOrNull('refusedBecause'),

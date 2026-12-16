@@ -8,5 +8,6 @@ import 'src/carries_out_web_requests.dart';
 
 export 'src/carries_out_web_requests.dart';
 export 'src/creation_reading.dart';
+export 'src/tool_web_requests.dart';
 export 'src/web.dart';
 export 'src/wire.dart';

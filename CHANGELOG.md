@@ -18,6 +18,11 @@ is_web_address_vocabulary ^0.4.0, whose types this package's API holds.
   number from 2^53 up, such as a 64-bit id sent as a number, is one.
 - `JsonObject`s written here, such as `CreationReadingRule.toJson`'s, keep
   their keys sorted.
+- `WebFetch` (a GET a tool asks for) and `ChangingRequests` (one or more
+  requests that change something, none a GET) move here from
+  is_flight_rules, with the same JSON. Each `fromJson` takes the
+  `JsonValue` it reads and refuses with a `JsonFieldException` at that
+  value's path, where is_flight_rules threw a `FormatException`.
 
 ## 0.11.0
 

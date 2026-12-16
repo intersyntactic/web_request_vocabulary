@@ -18,7 +18,9 @@ enum DecodedValueKind {
   responseBody(WantedPhrase('a response body')),
   webResponse(WantedPhrase('a web response')),
   redirectNotFollowed(WantedPhrase('a redirect not followed')),
-  creationReadingRule(WantedPhrase('a creation reading rule'));
+  creationReadingRule(WantedPhrase('a creation reading rule')),
+  changingRequests(WantedPhrase('requests that change something')),
+  webFetch(WantedPhrase('a web fetch'));
 
   const DecodedValueKind(this.phrase);
 

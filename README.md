@@ -43,6 +43,9 @@ A web request, from proposal to response.
   with the site of every redirect followed, and never its path or query.
 - `CarriesOutWebRequests` is the driver interface that carries out a
   `GrantedRequest` and returns an `Outcome<WebResponse>`.
+- `WebFetch` is a GET a tool asks for (where to, as whom, what to keep),
+  and `ChangingRequests` is one or more requests a tool asks to send that
+  change something, none a GET. Each reads its JSON with `fromJson`.
 - `CreationReadingRule` reads the outcomes of requests that create
   something, such as the messages of one reply, as one
   `Outcome<List<CreatedId>>` (`outcomeOf`). A grant carries it as data:

@@ -379,6 +379,8 @@ void main() {
       examined,
       unorderedEquals([
         'CreationReadingRule.fromJson',
+        'ChangingRequests.fromJson',
+        'WebFetch.fromJson',
         'decodeMethod',
         'decodeContentType',
         'decodeRequestBody',

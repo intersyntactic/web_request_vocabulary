@@ -1,0 +1,105 @@
+import 'package:checked_json/checked_json.dart';
+import 'package:is_sign_in_vocabulary/is_sign_in_vocabulary.dart';
+import 'package:is_web_address_vocabulary/is_web_address_vocabulary.dart';
+
+import 'refusal_boundary.dart';
+import 'web.dart';
+import 'wire.dart';
+
+/// Requests a tool asks to send that change something: at least one, and
+/// none a GET, since a GET is a [WebFetch].
+final class ChangingRequests {
+  ChangingRequests._(List<ProposedRequest> requests)
+    : requests = List.unmodifiable(requests);
+
+  /// [requests], or null when there are none or one of them is a GET.
+  static ChangingRequests? of(List<ProposedRequest> requests) =>
+      requests.isEmpty || requests.any((r) => r.method.changing == null)
+      ? null
+      : ChangingRequests._(requests);
+
+  /// [json] as the requests to send, each read by [decodeProposedRequest],
+  /// which refuses a field it doesn't read and a granted redirect rule,
+  /// since only a grant gives one. Refused when it is empty, and at a
+  /// request that is a GET.
+  factory ChangingRequests.fromJson(JsonValue json) =>
+      readOrRefuse(json, DecodedValueKind.changingRequests, () {
+        final items = json.asList();
+        if (items.isEmpty) {
+          throw JsonFieldException.at(
+            json.path,
+            const WantedPhrase('a list of one request or more'),
+          );
+        }
+        final requests = <ProposedRequest>[
+          for (final item in items)
+            switch (decodeProposedRequest(item)) {
+              ProposedRequest(:final method) when method.changing == null =>
+                throw JsonFieldException.at(
+                  item.path,
+                  const WantedPhrase(
+                    'a request that changes something, since a GET is a fetch',
+                  ),
+                ),
+              final request => request,
+            },
+        ];
+        return ChangingRequests._(requests);
+      });
+
+  final List<ProposedRequest> requests;
+
+  Object? toJson() => [for (final r in requests) encodeProposedRequest(r)];
+}
+
+/// A GET a tool asks for: where to, as whom, and what of the response's
+/// body to keep. It has no body or headers to carry words.
+final class WebFetch {
+  const WebFetch(
+    this.origin, {
+    required this.keep,
+    this.path = WebPath.root,
+    this.signIn,
+  });
+
+  /// [json] as a fetch: `origin`, `path` and `keep`, and `signIn`, which
+  /// may be absent or null. Any other field, such as a body or headers, is
+  /// refused rather than dropped.
+  factory WebFetch.fromJson(JsonValue json) => readOrRefuse(
+    json,
+    DecodedValueKind.webFetch,
+    () => json.asObject().strictly(
+      (r) => WebFetch(
+        decodeOrigin(r.value('origin')),
+        path: decodeWebPath(r.value('path')),
+        signIn: r.parsedOrNull(
+          'signIn',
+          SignIn.parse,
+          const WantedPhrase('a sign-in'),
+        ),
+        keep: decodeBodyToKeep(r.value('keep')),
+      ),
+    ),
+  );
+
+  final Origin origin;
+  final WebPath path;
+
+  /// Who it goes as; null goes under no sign-in.
+  final SignIn? signIn;
+  final BodyToKeep keep;
+
+  /// The GET this fetch sends.
+  ProposedRequest get asRequest =>
+      ProposedRequest.get(origin, path: path, signIn: signIn, keep: keep);
+
+  Object? toJson() => {
+    'origin': encodeOrigin(origin),
+    'path': encodeWebPath(path),
+    'signIn': switch (signIn) {
+      final signIn? => encodeSignIn(signIn),
+      null => null,
+    },
+    'keep': encodeBodyToKeep(keep),
+  };
+}

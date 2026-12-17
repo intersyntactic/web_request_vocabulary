@@ -1,8 +1,10 @@
-import 'dart:convert';
 import 'dart:typed_data';
 
+import 'package:checked_json/checked_json.dart' show isInterchangeText;
 import 'package:is_sign_in_vocabulary/is_sign_in_vocabulary.dart';
 import 'package:is_web_address_vocabulary/is_web_address_vocabulary.dart';
+
+import 'json_fields_to_keep.dart';
 
 part 'json_fields.dart';
 
@@ -79,10 +81,17 @@ final class ContentType {
 /// What a [ProposedRequest] sends: [text], as [contentType]. A request
 /// carries no other header of the caller's; the driver sets `host` from
 /// the address and `authorization` from the sign-in.
-/// A [text] holding a lone surrogate or a noncharacter is refused when
-/// written as JSON or read back, as checked_json refuses it.
+/// [text] never holds a lone surrogate or a noncharacter, so a body can
+/// always be written as JSON.
 final class RequestBody {
-  const RequestBody(this.text, this.contentType);
+  const RequestBody._(this.text, this.contentType);
+
+  /// [text] as [contentType], or null when [text] holds a lone surrogate
+  /// (half of a UTF-16 pair) or a noncharacter such as U+FFFE. `jsonEncode`
+  /// escapes the first but writes the second as it is, so JSON it wrote can
+  /// still be refused here.
+  static RequestBody? of(String text, ContentType contentType) =>
+      isInterchangeText(text) ? RequestBody._(text, contentType) : null;
 
   final String text;
   final ContentType contentType;

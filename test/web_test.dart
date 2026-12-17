@@ -1,5 +1,7 @@
+import 'dart:convert';
 import 'dart:typed_data';
 
+import 'package:checked_json/checked_json.dart';
 import 'package:is_sign_in_vocabulary/is_sign_in_vocabulary.dart';
 import 'package:is_web_address_vocabulary/is_web_address_vocabulary.dart';
 import 'package:is_web_request_vocabulary/is_web_request_vocabulary.dart';
@@ -76,6 +78,37 @@ void main() {
         expect(ContentType.parse(type.value), type);
       }
     });
+  });
+
+  group('RequestBody.of', () {
+    for (final (what, text) in [
+      ('a lone high surrogate', 'a\uD800'),
+      ('a lone low surrogate', '\uDC00a'),
+      ('U+FFFE', 'a\uFFFE'),
+      ('U+FDD0', '\uFDD0'),
+      ('a noncharacter above the first plane', '\u{1FFFF}'),
+      ('JSON text jsonEncode left U+FFFE in', jsonEncode('a\uFFFE')),
+    ]) {
+      test('refuses $what', () {
+        expect(RequestBody.of(text, ContentType.textPlain), isNull);
+      });
+    }
+
+    for (final (what, text) in [
+      ('no text', ''),
+      ('a whole surrogate pair', '\u{1F600}'),
+      ('the replacement character', '\uFFFD'),
+      ('a lone surrogate jsonEncode escaped', jsonEncode('a\uD800')),
+    ]) {
+      test('keeps $what, which is then written and read back as JSON', () {
+        final body = RequestBody.of(text, ContentType.textPlain)!;
+        final read = decodeRequestBody(
+          JsonValue.decode(jsonEncode(encodeRequestBody(body))),
+        );
+        expect(read.text, text);
+        expect(read.contentType, ContentType.textPlain);
+      });
+    }
   });
 
   group('ProposedRequest', () {

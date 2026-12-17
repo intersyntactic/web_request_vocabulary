@@ -1,6 +1,7 @@
 import 'package:checked_json/checked_json.dart';
 import 'package:is_outcome_vocabulary/is_outcome_vocabulary.dart';
 
+import 'json_fields_to_keep.dart';
 import 'refusal_boundary.dart';
 import 'web.dart';
 import 'wire.dart';

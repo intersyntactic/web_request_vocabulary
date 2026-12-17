@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.13.0
+
+**Breaking:** `RequestBody(text, contentType)` is
+`RequestBody.of(text, contentType)`, which returns null when the text holds
+a lone surrogate or a noncharacter such as U+FFFE. Such a body could be
+built before, and then threw when its request was written as JSON. The JSON
+is the same, and nothing new is refused when reading it.
+
+- On checked_json ^0.7.5, which exports the check.
+
 ## 0.12.0
 
 **Breaking:** on checked_json ^0.7.2, is_outcome_vocabulary ^0.5.0 and

@@ -2,7 +2,7 @@ import 'dart:convert';
 import 'dart:typed_data';
 
 import 'package:checked_json/checked_json.dart';
-import 'package:is_sign_in_vocabulary/is_sign_in_vocabulary.dart';
+import 'package:is_account_vocabulary/is_account_vocabulary.dart';
 import 'package:is_web_address_vocabulary/is_web_address_vocabulary.dart';
 
 import 'json_fields_to_keep.dart';
@@ -81,7 +81,7 @@ final class ContentType {
 
 /// What a [ProposedRequest] sends: [text], as [contentType]. A request
 /// carries no other header of the caller's; the driver sets `host` from
-/// the address and `authorization` from the sign-in.
+/// the address and `authorization` from the account.
 /// A [text] holding a lone surrogate or a noncharacter is refused when
 /// written as JSON or read back, as checked_json refuses it.
 final class RequestBody {
@@ -100,8 +100,8 @@ enum BodyToKeep { none, text, bytes }
 /// carries no grant: the airlock decides it, and only a [GrantedRequest]
 /// reaches a [CarriesOutWebRequests].
 ///
-/// [path] is appended to [origin]'s address. [signIn] names who it goes as;
-/// null sends under no sign-in. Nothing a caller can write here is a
+/// [path] is appended to [origin]'s address. [account] names who it goes as;
+/// null sends under no account. Nothing a caller can write here is a
 /// header: [body] carries the only one, its content type. Made by
 /// [ProposedRequest.get], which takes no body, or [ProposedRequest.change],
 /// so a GET with a body can't be built.
@@ -110,7 +110,7 @@ final class ProposedRequest {
     this.origin,
     this.method,
     this.path,
-    this.signIn,
+    this.account,
     this.body,
     this.keep,
   );
@@ -119,9 +119,9 @@ final class ProposedRequest {
   const ProposedRequest.get(
     Origin origin, {
     WebPath path = WebPath.root,
-    SignIn? signIn,
+    Account? account,
     BodyToKeep keep = BodyToKeep.none,
-  }) : this._(origin, Method.get, path, signIn, null, keep);
+  }) : this._(origin, Method.get, path, account, null, keep);
 
   /// A request that changes something at [origin], with [method], carrying
   /// [body] when there is one.
@@ -129,15 +129,15 @@ final class ProposedRequest {
     Origin origin, {
     required ChangingMethod method,
     WebPath path = WebPath.root,
-    SignIn? signIn,
+    Account? account,
     RequestBody? body,
     BodyToKeep keep = BodyToKeep.none,
-  }) : this._(origin, method.method, path, signIn, body, keep);
+  }) : this._(origin, method.method, path, account, body, keep);
 
   final Origin origin;
   final Method method;
   final WebPath path;
-  final SignIn? signIn;
+  final Account? account;
 
   /// What reaches the destination. A [WebResponse] keeps no copy of it,
   /// since the request itself is already in the logbook.
@@ -202,7 +202,7 @@ sealed class _FollowingRule extends RedirectRule {
 
 /// Follows up to [mostFollowed] redirects, each only to an address [under]
 /// covers, with no query, fragment or credentials, since the hop is sent
-/// with the request's sign-in. A hop can never leave [under]'s origin.
+/// with the request's account. A hop can never leave [under]'s origin.
 final class RedirectsStayUnder extends _FollowingRule {
   const RedirectsStayUnder(this.under);
 
@@ -234,7 +234,7 @@ final class RedirectsStayUnder extends _FollowingRule {
     }
     return FollowRedirect._(
       fetch: HopToFetch._(hop, origin),
-      sendsSignIn: true,
+      goesAsAccount: true,
     );
   }
 
@@ -249,7 +249,7 @@ final class RedirectsStayUnder extends _FollowingRule {
 /// Follows exactly one redirect, the first, to one of [sites], other sites
 /// that serve a signed download, such as a team site and a OneDrive: the
 /// address carries its own permission in its query, so the hop is fetched
-/// with no sign-in. It follows a hop with a query, so every site is https:
+/// with no account. It follows a hop with a query, so every site is https:
 /// over http the token would cross the network readable.
 final class RedirectsTo extends _FollowingRule {
   const RedirectsTo._(this.sites);
@@ -286,7 +286,7 @@ final class RedirectsTo extends _FollowingRule {
     }
     return FollowRedirect._(
       fetch: HopToFetch._(hop, origin),
-      sendsSignIn: false,
+      goesAsAccount: false,
     );
   }
 
@@ -301,9 +301,9 @@ final class RedirectsTo extends _FollowingRule {
 }
 
 /// Follows up to [mostFollowed] redirects to any public http(s) site,
-/// query included, never with a sign-in: for a grant to any
+/// query included, never with an account: for a grant to any
 /// address, such as a one-person box's. [GrantedRequest.under] refuses it
-/// for a request that has a sign-in, so no hop it follows can carry one.
+/// for a request that has an account, so no hop it follows can carry one.
 ///
 /// A remote site chooses where each hop goes, and could point it at a
 /// router's admin page or a device's own service, while the record keeps
@@ -331,7 +331,7 @@ final class RedirectsToAnyPublicSite extends _FollowingRule {
     }
     return FollowRedirect._(
       fetch: HopToFetch._(hop, origin),
-      sendsSignIn: false,
+      goesAsAccount: false,
     );
   }
 
@@ -435,14 +435,14 @@ sealed class RedirectDecision {
   const RedirectDecision();
 }
 
-/// Follow the redirect: request [fetch], with the request's sign-in only
-/// when [sendsSignIn], and record it as `fetch.site`. Made only by
+/// Follow the redirect: request [fetch], with the request's account only
+/// when [goesAsAccount], and record it as `fetch.site`. Made only by
 /// [GrantedRequest.decide].
 final class FollowRedirect extends RedirectDecision {
-  const FollowRedirect._({required this.fetch, required this.sendsSignIn});
+  const FollowRedirect._({required this.fetch, required this.goesAsAccount});
 
   final HopToFetch fetch;
-  final bool sendsSignIn;
+  final bool goesAsAccount;
 }
 
 /// The address a driver fetches for a followed redirect. [uri] is the whole
@@ -543,12 +543,12 @@ enum WhyHopRefused {
   /// The request was not a [Method.get]; a driver follows only those.
   notAGet,
 
-  /// The request's sign-in is not for the hop's origin.
-  signInNotForOrigin,
+  /// The request's account is not for the hop's origin.
+  accountNotForOrigin,
 
-  /// The hop is outside the paths the request's sign-in is pinned to on
+  /// The hop is outside the paths the request's account is pinned to on
   /// its origin: the credential's own limit, apart from the grant's.
-  outsideSignInPins,
+  outsideAccountPins,
 
   /// The rule had already followed as many redirects as it follows.
   tooManyRedirects,
@@ -569,9 +569,9 @@ final class GrantedRequest {
   /// through, or null when [redirects]
   /// stays under a prefix that doesn't cover [proposed] itself; redirects
   /// to sites that include [proposed]'s own origin, where a hop without its
-  /// sign-in would
+  /// account would
   /// escape what a prefix confines; redirects to any public site while
-  /// [proposed] has a sign-in, which such a rule is never paired with; or
+  /// [proposed] has an account, which such a rule is never paired with; or
   /// [keeps] doesn't [ResponseBodyRule.pairsWith] what [proposed] keeps.
   static GrantedRequest? under(
     ProposedRequest proposed,
@@ -584,7 +584,7 @@ final class GrantedRequest {
           when !under.covers(proposed.origin, proposed.path) =>
         null,
       final RedirectsTo rule when rule._includes(proposed.origin) => null,
-      RedirectsToAnyPublicSite() when proposed.signIn != null => null,
+      RedirectsToAnyPublicSite() when proposed.account != null => null,
       FollowsNoRedirect() ||
       RedirectsStayUnder() ||
       RedirectsTo() ||
@@ -701,7 +701,7 @@ final class UnsuccessfulStatus extends ResponseStatus {
 }
 
 /// The site's answer to a [GrantedRequest], after the [redirects] the
-/// driver followed. A refused sign-in, where nothing was sent, is not
+/// driver followed. A refused account, where nothing was sent, is not
 /// this: it is a `NothingRan`.
 sealed class WebResponse {
   WebResponse(List<Origin> redirects)

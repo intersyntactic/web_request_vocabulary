@@ -137,7 +137,7 @@ final class KeptScalar extends KeptJsonValue {
 ///
 /// It goes by name and can't see what a value means, and one name can mean
 /// two things. In Microsoft Graph, `url` under `thumbnails` is a link that
-/// works without a sign-in, and so is `webUrl` under a sharing
+/// works without an account, and so is `webUrl` under a sharing
 /// permission's `link` when its scope is anonymous, though a drive item's
 /// own `webUrl` asks for one. A rule must not name a field whose value can
 /// be a credential anywhere the rule applies.

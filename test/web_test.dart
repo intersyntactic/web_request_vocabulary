@@ -1,6 +1,6 @@
 import 'dart:typed_data';
 
-import 'package:is_sign_in_vocabulary/is_sign_in_vocabulary.dart';
+import 'package:is_account_vocabulary/is_account_vocabulary.dart';
 import 'package:is_web_address_vocabulary/is_web_address_vocabulary.dart';
 import 'package:is_web_request_vocabulary/is_web_request_vocabulary.dart';
 import 'package:test/test.dart';
@@ -140,7 +140,7 @@ void main() {
     final rule = RedirectsStayUnder(drive);
     final sharepoint = Origin.parse('https://tenant.sharepoint.example')!;
 
-    test('follows a hop under its prefix with the sign-in, recorded as it '
+    test('follows a hop under its prefix with the account, recorded as it '
         'was', () {
       const address = 'https://graph.example.com/v1.0/drives/d/x';
       final follow = switch (decide(
@@ -154,7 +154,7 @@ void main() {
       };
       expect(follow.fetch.uri.toString(), address);
       expect(follow.fetch.site, origin);
-      expect(follow.sendsSignIn, isTrue);
+      expect(follow.goesAsAccount, isTrue);
     });
 
     const outsidePrefix = WhyHopRefused.outsidePrefix;
@@ -252,7 +252,7 @@ void main() {
         '?UniqueId=u&Translate=false&tempauth=SECRET&ApiVersion=2.0';
 
     test('follows the first hop to its site, query and all, with no '
-        'sign-in, recorded as the bare site', () {
+        'account, recorded as the bare site', () {
       final follow = switch (decide(
         rule,
         Uri.parse(signed),
@@ -268,7 +268,7 @@ void main() {
         'fetching https://tenant.sharepoint.example failed',
         reason: 'written into a log or an error, the hop shows no token',
       );
-      expect(follow.sendsSignIn, isFalse);
+      expect(follow.goesAsAccount, isFalse);
       expect(follow.fetch.site, sharepoint);
     });
 
@@ -402,7 +402,7 @@ void main() {
           oneDrive,
         ),
       ]) {
-        test('follows the first hop to $what, with no sign-in', () {
+        test('follows the first hop to $what, with no account', () {
           final follow = decide(
             both,
             Uri.parse(hop),
@@ -413,7 +413,7 @@ void main() {
             follow,
             isA<FollowRedirect>()
                 .having((f) => f.fetch.site, 'fetch.site', site)
-                .having((f) => f.sendsSignIn, 'sendsSignIn', isFalse),
+                .having((f) => f.goesAsAccount, 'goesAsAccount', isFalse),
           );
         });
       }
@@ -532,13 +532,13 @@ void main() {
       'http://short.example/abc',
       'https://cdn.example.net/file?sig=SECRET',
     ]) {
-      test('follows $hop with no sign-in, recorded as its site', () {
+      test('follows $hop with no account, recorded as its site', () {
         final follow = switch (decide(rule, Uri.parse(hop))) {
           final FollowRedirect follow => follow,
           final RedirectNotFollowed notFollowed => fail('$notFollowed'),
         };
         expect(follow.fetch.uri.toString(), hop);
-        expect(follow.sendsSignIn, isFalse);
+        expect(follow.goesAsAccount, isFalse);
         expect('${follow.fetch}', isNot(contains('SECRET')));
       });
     }
@@ -582,17 +582,17 @@ void main() {
       );
     });
 
-    test('is never granted to a request with a sign-in', () {
+    test('is never granted to a request with an account', () {
       expect(
         _keepingWholeBody(
-          ProposedRequest.get(origin, signIn: SignIn.parse('graph')),
+          ProposedRequest.get(origin, account: Account.parse('graph')),
           rule,
         ),
         isNull,
       );
     });
 
-    test('is granted to a request with no sign-in', () {
+    test('is granted to a request with no account', () {
       expect(
         _keepingWholeBody(ProposedRequest.get(origin), rule)?.redirects,
         rule,

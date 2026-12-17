@@ -1,5 +1,5 @@
 import 'package:checked_json/checked_json.dart';
-import 'package:is_sign_in_vocabulary/is_sign_in_vocabulary.dart';
+import 'package:is_account_vocabulary/is_account_vocabulary.dart';
 import 'package:is_web_address_vocabulary/is_web_address_vocabulary.dart';
 
 import 'refusal_boundary.dart';
@@ -59,10 +59,10 @@ final class WebFetch {
     this.origin, {
     required this.keep,
     this.path = WebPath.root,
-    this.signIn,
+    this.account,
   });
 
-  /// [json] as a fetch: `origin`, `path` and `keep`, and `signIn`, which
+  /// [json] as a fetch: `origin`, `path` and `keep`, and `account`, which
   /// may be absent or null. Any other field, such as a body or headers, is
   /// refused rather than dropped.
   factory WebFetch.fromJson(JsonValue json) => readOrRefuse(
@@ -72,10 +72,10 @@ final class WebFetch {
       (r) => WebFetch(
         decodeOrigin(r.value('origin')),
         path: decodeWebPath(r.value('path')),
-        signIn: r.parsedOrNull(
-          'signIn',
-          SignIn.parse,
-          const WantedPhrase('a sign-in'),
+        account: r.parsedOrNull(
+          'account',
+          Account.parse,
+          const WantedPhrase('an account'),
         ),
         keep: decodeBodyToKeep(r.value('keep')),
       ),
@@ -85,19 +85,19 @@ final class WebFetch {
   final Origin origin;
   final WebPath path;
 
-  /// Who it goes as; null goes under no sign-in.
-  final SignIn? signIn;
+  /// Who it goes as; null goes under no account.
+  final Account? account;
   final BodyToKeep keep;
 
   /// The GET this fetch sends.
   ProposedRequest get asRequest =>
-      ProposedRequest.get(origin, path: path, signIn: signIn, keep: keep);
+      ProposedRequest.get(origin, path: path, account: account, keep: keep);
 
   Object? toJson() => {
     'origin': encodeOrigin(origin),
     'path': encodeWebPath(path),
-    'signIn': switch (signIn) {
-      final signIn? => encodeSignIn(signIn),
+    'account': switch (account) {
+      final account? => encodeAccount(account),
       null => null,
     },
     'keep': encodeBodyToKeep(keep),

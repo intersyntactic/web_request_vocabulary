@@ -1,5 +1,19 @@
 # Changelog
 
+## 0.13.0
+
+On is_account_vocabulary ^0.2.0, which replaces is_sign_in_vocabulary:
+"sign-in" is gone from this package, in the Dart API and on the wire.
+
+- `ProposedRequest.signIn` and `WebFetch.signIn` are now `account`, an
+  `Account`, and the JSON field `signIn` is now `account`. A message still
+  writing `signIn` is refused as an unexpected key.
+- `FollowRedirect.sendsSignIn` is now `goesAsAccount`.
+- `WhyHopRefused.signInNotForOrigin` and `outsideSignInPins` are now
+  `accountNotForOrigin` and `outsideAccountPins`, and are written on the
+  wire by those names.
+- A refused account reads `` `account` is not an account ``.
+
 ## 0.12.1
 
 On checked_json ^0.7.6. `KeepsJsonFields.keepFrom` changes in three ways:

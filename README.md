@@ -10,17 +10,17 @@ A web request, from proposal to response.
 - `GrantedRequest` is one the airlock granted, carrying the `RedirectRule`
   of the rule that granted it: `FollowsNoRedirect`, `RedirectsStayUnder`
   an `AddressPrefix`, `RedirectsTo` one of a set of other https sites (`HttpsOrigin`) a signed
-  download is served from, or `RedirectsToAnyPublicSite`, never with a
-  sign-in and never off the public internet (the driver checks each
+  download is served from, or `RedirectsToAnyPublicSite`, never with an
+  account and never off the public internet (the driver checks each
   resolved address with `isNotPublicAddress` before sending). It is made only by
   `GrantedRequest.under`, which is null when the rule doesn't cover the
   request. `GrantedRequest.decide` is the
   one rule every driver applies to a hop, with the request's own method:
-  `FollowRedirect` (a `HopToFetch`, and whether the grant lets the sign-in
+  `FollowRedirect` (a `HopToFetch`, and whether the grant lets the account
   go), or a `RedirectNotFollowed`: `HopRefused` with a `WhyHopRefused` and
   the site the hop pointed at, or `NoHop` with a `WhyNoHop` when the 3xx
   named no web address. A hop that carries
-  the sign-in is bounded by the sign-in's own origins and paths too, which
+  the account is bounded by the account's own origins and paths too, which
   the driver holds with the secret.
 - A `GrantedRequest` also carries the grant's `ResponseBodyRule`:
   `KeepsWholeBody`, or `KeepsJsonFields`, an allowlist of a JSON body's
@@ -71,7 +71,7 @@ claiming a grant, or a field written for an older version, is refused and
 never silently dropped.
 
 It holds types and does nothing. It depends only on other vocabularies
-(`is_outcome_vocabulary`, `is_sign_in_vocabulary`,
+(`is_outcome_vocabulary`, `is_account_vocabulary`,
 `is_web_address_vocabulary`), on `checked_json`, and on `dart:core`,
 `dart:convert` and `dart:typed_data`.
 

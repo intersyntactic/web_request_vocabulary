@@ -2,7 +2,7 @@ import 'dart:convert';
 import 'dart:typed_data';
 
 import 'package:checked_json/checked_json.dart';
-import 'package:is_sign_in_vocabulary/is_sign_in_vocabulary.dart';
+import 'package:is_account_vocabulary/is_account_vocabulary.dart';
 import 'package:is_web_address_vocabulary/is_web_address_vocabulary.dart';
 import 'package:is_web_request_vocabulary/is_web_request_vocabulary.dart';
 import 'package:test/test.dart';
@@ -78,7 +78,7 @@ void main() {
     origin,
     method: ChangingMethod.post,
     path: WebPath.parse('/v1/messages?x=1')!,
-    signIn: SignIn.parse('some-bot'),
+    account: Account.parse('some-bot'),
     body: const RequestBody('{"text":"hi"}', ContentType.json),
     keep: BodyToKeep.text,
   );
@@ -118,7 +118,7 @@ void main() {
       expect(decoded.origin, proposed.origin);
       expect(decoded.method, proposed.method);
       expect(decoded.path, proposed.path);
-      expect(decoded.signIn, proposed.signIn);
+      expect(decoded.account, proposed.account);
       expect(decoded.body?.text, proposed.body?.text);
       expect(decoded.body?.contentType, ContentType.json);
       expect(decoded.keep, proposed.keep);
@@ -130,7 +130,7 @@ void main() {
       );
       expect(decoded.method, Method.get);
       expect(decoded.path, WebPath.root);
-      expect(decoded.signIn, isNull);
+      expect(decoded.account, isNull);
       expect(decoded.body, isNull);
       expect(decoded.keep, BodyToKeep.none);
     });
@@ -160,7 +160,7 @@ void main() {
     test('refuses a misspelt field', () {
       expect(
         () => decodeProposedRequest(
-          _with(encodeProposedRequest(proposed), {'signin': 'some-bot'}),
+          _with(encodeProposedRequest(proposed), {'acount': 'some-bot'}),
         ),
         _unexpectedKey,
       );
@@ -257,7 +257,7 @@ void main() {
         );
         expect(decoded.redirects, rule);
         expect(decoded.proposed.path, proposed.path);
-        expect(decoded.proposed.signIn, proposed.signIn);
+        expect(decoded.proposed.account, proposed.account);
       });
     }
 
@@ -326,9 +326,13 @@ void main() {
     });
 
     test('refuses a granted request whose "toAnyPublicSite" rule is paired '
-        'with a sign-in', () {
+        'with an account', () {
       final granted = _keepingWholeBody(proposed, const FollowsNoRedirect())!;
-      expect(proposed.signIn, isNotNull, reason: 'the fixture signs in');
+      expect(
+        proposed.account,
+        isNotNull,
+        reason: 'the fixture goes as an account',
+      );
       expect(
         () => decodeGrantedRequest(
           _with(encodeGrantedRequest(granted), {
@@ -919,14 +923,18 @@ void main() {
         }),
       ),
     };
-    test('a sign-in', () {
+    test('an account', () {
       expect(
         () => decodeProposedRequest(
-          _with(encodeProposedRequest(proposed), {'signIn': 'a b $secret'}),
+          _with(encodeProposedRequest(proposed), {'account': 'a b $secret'}),
         ),
         throwsA(
           isA<FormatException>()
-              .having((e) => e.message, 'message', '`signIn` is not a sign-in')
+              .having(
+                (e) => e.message,
+                'message',
+                '`account` is not an account',
+              )
               .having((e) => e.toString(), 'text', isNot(contains(secret)))
               .having((e) => e.source, 'source', isNull),
         ),

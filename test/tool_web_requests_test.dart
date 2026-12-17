@@ -1,7 +1,7 @@
 import 'dart:convert';
 
 import 'package:checked_json/checked_json.dart';
-import 'package:is_sign_in_vocabulary/is_sign_in_vocabulary.dart';
+import 'package:is_account_vocabulary/is_account_vocabulary.dart';
 import 'package:is_web_address_vocabulary/is_web_address_vocabulary.dart';
 import 'package:is_web_request_vocabulary/is_web_request_vocabulary.dart';
 import 'package:test/test.dart';
@@ -24,7 +24,7 @@ void main() {
     final fetch = WebFetch(
       graph,
       path: WebPath.parse('/v1.0/me')!,
-      signIn: SignIn.parse('graph-reader')!,
+      account: Account.parse('graph-reader')!,
       keep: BodyToKeep.text,
     );
 
@@ -33,18 +33,18 @@ void main() {
       final back = WebFetch.fromJson(_input(json));
       expect(jsonEncode(back.toJson()), jsonEncode(json));
       expect(back.origin, graph);
-      expect(back.signIn, fetch.signIn);
+      expect(back.account, fetch.account);
     });
 
-    test('with no sign-in, absent or null, goes as no one', () {
+    test('with no account, absent or null, goes as no one', () {
       final json = {
         'origin': 'https://graph.microsoft.com',
         'path': '/',
         'keep': 'none',
       };
-      expect(WebFetch.fromJson(_input(json)).signIn, isNull);
+      expect(WebFetch.fromJson(_input(json)).account, isNull);
       expect(
-        WebFetch.fromJson(_input({...json, 'signIn': null})).signIn,
+        WebFetch.fromJson(_input({...json, 'account': null})).account,
         isNull,
       );
     });
@@ -102,7 +102,7 @@ void main() {
       expect(request.method, Method.get);
       expect(request.origin, graph);
       expect(request.path, fetch.path);
-      expect(request.signIn, fetch.signIn);
+      expect(request.account, fetch.account);
       expect(request.keep, BodyToKeep.text);
     });
   });

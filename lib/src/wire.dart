@@ -1,7 +1,7 @@
 import 'dart:convert';
 
 import 'package:checked_json/checked_json.dart';
-import 'package:is_sign_in_vocabulary/is_sign_in_vocabulary.dart';
+import 'package:is_account_vocabulary/is_account_vocabulary.dart';
 import 'package:is_web_address_vocabulary/is_web_address_vocabulary.dart';
 
 import 'json_fields_to_keep.dart';
@@ -58,7 +58,7 @@ Map<String, Object?> _proposedMap(ProposedRequest request) => {
   'origin': encodeOrigin(request.origin),
   'method': encodeMethod(request.method),
   'path': encodeWebPath(request.path),
-  'signIn': request.signIn == null ? null : encodeSignIn(request.signIn!),
+  'account': request.account == null ? null : encodeAccount(request.account!),
   if (request.body case final body?) 'body': encodeRequestBody(body),
   if (request.keep != BodyToKeep.none) 'keep': encodeBodyToKeep(request.keep),
 };
@@ -112,15 +112,15 @@ GrantedRequest decodeGrantedRequest(JsonValue json) => readOrRefuse(
 );
 
 /// The proposed fields [r] holds. `method`, `path` and `keep` may be
-/// absent; `signIn` and `body` may be absent or null.
+/// absent; `account` and `body` may be absent or null.
 ProposedRequest _proposedFrom(RecordingJsonReader r) {
   final origin = decodeOrigin(r.value('origin'));
   final method = r.has('method') ? decodeMethod(r.value('method')) : Method.get;
   final path = r.has('path') ? decodeWebPath(r.value('path')) : WebPath.root;
-  final signIn = r.parsedOrNull(
-    'signIn',
-    SignIn.parse,
-    const WantedPhrase('a sign-in'),
+  final account = r.parsedOrNull(
+    'account',
+    Account.parse,
+    const WantedPhrase('an account'),
   );
   final bodyJson = r.valueOrNull('body');
   final body = bodyJson == null ? null : decodeRequestBody(bodyJson);
@@ -133,7 +133,7 @@ ProposedRequest _proposedFrom(RecordingJsonReader r) {
         origin,
         method: changing,
         path: path,
-        signIn: signIn,
+        account: account,
         body: body,
         keep: keep,
       );
@@ -147,7 +147,7 @@ ProposedRequest _proposedFrom(RecordingJsonReader r) {
       return ProposedRequest.get(
         origin,
         path: path,
-        signIn: signIn,
+        account: account,
         keep: keep,
       );
   }

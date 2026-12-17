@@ -2,13 +2,13 @@ import 'package:is_outcome_vocabulary/is_outcome_vocabulary.dart';
 
 import 'web.dart';
 
-/// Reaches the world: carries out granted requests. Holds each sign-in's
+/// Reaches the world: carries out granted requests. Holds each account's
 /// secret and applies it, so the airlock decides a [ProposedRequest]
 /// without ever seeing one.
 ///
 /// It sends no header of the caller's but the body's content type, and
 /// sets `host` from the request's address and `authorization` from its
-/// sign-in itself.
+/// account itself.
 ///
 /// Under [KeepsWholeBody], a [SuccessfulResponse]'s body comes back as
 /// [ProposedRequest.keep] asks: [TextBody] for text, [BytesBody] for bytes,
@@ -38,10 +38,10 @@ import 'web.dart';
 ///
 /// It follows a redirect only when [GrantedRequest.decide], given the count
 /// it has followed, returns a [FollowRedirect]. It fetches the hop's
-/// [FollowRedirect.fetch], with the sign-in only when
-/// [FollowRedirect.sendsSignIn]. A sign-in's own limits, the origins and
+/// [FollowRedirect.fetch], with the account only when
+/// [FollowRedirect.goesAsAccount]. An account's own limits, the origins and
 /// paths its secret may go to, bound only a hop that carries it; a hop that
-/// doesn't is bounded by the rule alone, so a sign-in never has to list a
+/// doesn't is bounded by the rule alone, so an account never has to list a
 /// site its secret is not sent to. It never writes the hop's whole address
 /// down: every hop it followed is named, in order, by its site
 /// ([HopToFetch.site]) in [WebResponse.redirects]. A 3xx it does not follow
@@ -53,14 +53,14 @@ import 'web.dart';
 /// with no `done`: no [WebResponse] case is a 3xx that was followed, and
 /// since only a GET follows, nothing done at the origin is left unknown.
 ///
-/// A hop that [FollowRedirect.sendsSignIn] says goes without the sign-in
-/// is answered by a site that isn't the sign-in's API, whether or not the
-/// request has a sign-in. An [UnsuccessfulResponse] from it carries no
+/// A hop that [FollowRedirect.goesAsAccount] says goes without the account
+/// is answered by a site that isn't the account's API, whether or not the
+/// request has an account. An [UnsuccessfulResponse] from it carries no
 /// [UnsuccessfulResponse.refusedBecause], and the driver writes its error
 /// body nowhere else: that hop's address is its permission, and a site's
 /// error can repeat the address it was asked for. A [SuccessfulResponse]
 /// from it carries no [SuccessfulResponse.created], since where a reply
-/// names what was created is the sign-in's API's own format, and a
+/// names what was created is the account's API's own format, and a
 /// downloaded file that happens to match it created nothing.
 abstract interface class CarriesOutWebRequests {
   Future<Outcome<WebResponse>> carryOutWebRequest(GrantedRequest request);

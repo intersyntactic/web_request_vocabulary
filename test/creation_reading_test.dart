@@ -140,7 +140,7 @@ void main() {
     });
 
     test('a request the driver never sent: NothingRan', () {
-      final outcome = _teams.outcomeOf([const NothingRan('sign-in refused')]);
+      final outcome = _teams.outcomeOf([const NothingRan('account refused')]);
       expect(outcome, isA<NothingRan>());
     });
 
@@ -453,7 +453,7 @@ void main() {
       test('posted, then never sent: StoppedPartway with the first id', () {
         final outcome = _teams.outcomeOf([
           _ok('{"id": "a"}'),
-          const NothingRan('sign-in refused'),
+          const NothingRan('account refused'),
         ]);
         expect(outcome, isA<StoppedPartway<List<CreatedId>>>());
         expect(_ids(outcome), ['a']);

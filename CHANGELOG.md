@@ -1,5 +1,22 @@
 # Changelog
 
+## 0.12.1
+
+On checked_json ^0.7.6. `KeepsJsonFields.keepFrom` changes in three ways:
+
+- It runs checked_json's `refuseDeepNestingWideObjectsAndTooManyValues`
+  before `jsonDecode`, so a body nested too deep, with an object of more
+  than 512 keys, or with more than 1,000,000 values is `BodyNotJson`. A site
+  could choose keys whose hashes collide, and `jsonDecode` then costs as
+  much as the keys of one object times each other: 131,072 such keys in a
+  14 MB body took 42 s.
+- A kept string has each lone surrogate and noncharacter replaced with
+  U+FFFD. `jsonEncode` wrote a lone surrogate back as a `\u` escape, which
+  checked_json refused, so a post's reading rule could not read the kept
+  text.
+- A kept whole number from 2^53 up to 1e21 in size doesn't fit, as
+  infinity already didn't: checked_json can't read it back.
+
 ## 0.12.0
 
 **Breaking:** on checked_json ^0.7.2, is_outcome_vocabulary ^0.5.0 and

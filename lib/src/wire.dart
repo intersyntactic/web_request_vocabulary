@@ -4,6 +4,7 @@ import 'package:checked_json/checked_json.dart';
 import 'package:is_sign_in_vocabulary/is_sign_in_vocabulary.dart';
 import 'package:is_web_address_vocabulary/is_web_address_vocabulary.dart';
 
+import 'json_fields_to_keep.dart';
 import 'refusal_boundary.dart';
 import 'web.dart';
 

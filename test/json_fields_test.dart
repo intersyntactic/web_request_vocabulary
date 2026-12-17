@@ -269,6 +269,89 @@ void main() {
       expect(_kept(rule.keepFrom(utf8.encode('{"n": 1e300}'))), {'n': 1e300});
     });
 
+    group('keeps text checked_json reads back', () {
+      final rule = KeepsJsonFields(_fields({'s': _scalar, 'n': _scalar}));
+
+      /// [body] kept by [rule], read back through checked_json.
+      JsonValue readBack(String body) =>
+          switch (rule.keepFrom(utf8.encode(body))) {
+            TextBody(:final text) => JsonValue.decode(text),
+            final other => fail('not kept: $other'),
+          };
+
+      for (final (what, written) in [
+        ('a lone surrogate written as an escape', r'"x\udead"'),
+        ('U+FFFE written as an escape', r'"x\ufffe"'),
+        ('U+FFFE written in the body', '"x\uFFFE"'),
+      ]) {
+        test('replacing $what with U+FFFD', () {
+          final kept = readBack('{"s": $written}');
+          expect(kept.asObject().string('s'), 'x\uFFFD');
+        });
+      }
+
+      test('keeps a whole surrogate pair as it is', () {
+        expect(
+          readBack(r'{"s": "\ud83d\ude00"}').asObject().string('s'),
+          '\u{1F600}',
+        );
+      });
+
+      for (final number in [
+        '9007199254740992',
+        '-9007199254740993',
+        '9007199254740993.0',
+        '1e20',
+      ]) {
+        test('a whole number checked_json refuses, $number, does not fit', () {
+          final bytes = utf8.encode('{"n": $number}');
+          expect(rule.keepFrom(bytes), _doesNotFitAt(['n']));
+        });
+      }
+
+      for (final number in ['9007199254740991', '-9007199254740991', '1e21']) {
+        test('a number checked_json reads, $number, is kept', () {
+          expect(readBack('{"n": $number}').asObject().has('n'), isTrue);
+        });
+      }
+    });
+
+    group('is past checked_json\'s limits, so is not read', () {
+      final rule = KeepsJsonFields(_fields({'a': _scalar}));
+
+      String objectOf(int keys) =>
+          '{${[for (var i = 0; i < keys; i++) '"k$i": 0'].join(',')}}';
+
+      test('an object of ${jsonObjectKeyCountLimit + 1} keys', () {
+        expect(
+          rule.keepFrom(utf8.encode(objectOf(jsonObjectKeyCountLimit + 1))),
+          isA<BodyNotJson>(),
+        );
+      });
+
+      test('an object of $jsonObjectKeyCountLimit keys is still kept', () {
+        expect(
+          _kept(rule.keepFrom(utf8.encode(objectOf(jsonObjectKeyCountLimit)))),
+          <String, Object?>{},
+        );
+      });
+
+      test('a list of objects, each at the limit, is still kept', () {
+        final list = [
+          for (var i = 0; i < 4; i++) objectOf(jsonObjectKeyCountLimit),
+        ];
+        expect(_kept(rule.keepFrom(utf8.encode('[${list.join(',')}]'))), [
+          for (var i = 0; i < 4; i++) <String, Object?>{},
+        ]);
+      });
+
+      test('nesting deeper than checked_json reads', () {
+        final depth = jsonObjectNestingLimit + 1;
+        final text = '${'[' * depth}${']' * depth}';
+        expect(rule.keepFrom(utf8.encode(text)), isA<BodyNotJson>());
+      });
+    });
+
     group('is not JSON', () {
       final rule = KeepsJsonFields(_fields({'name': _scalar}));
       final cases = {

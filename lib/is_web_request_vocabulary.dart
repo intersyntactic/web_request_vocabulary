@@ -8,6 +8,16 @@ import 'src/carries_out_web_requests.dart';
 
 export 'src/carries_out_web_requests.dart';
 export 'src/creation_reading.dart';
+export 'src/json_fields_to_keep.dart'
+    show
+        JsonFieldName,
+        JsonFieldsToKeep,
+        JsonIndex,
+        JsonKey,
+        JsonPath,
+        JsonPathStep,
+        KeptJsonValue,
+        KeptScalar;
 export 'src/tool_web_requests.dart';
 export 'src/web.dart';
 export 'src/wire.dart';

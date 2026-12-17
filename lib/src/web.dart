@@ -82,10 +82,17 @@ final class ContentType {
 /// What a [ProposedRequest] sends: [text], as [contentType]. A request
 /// carries no other header of the caller's; the driver sets `host` from
 /// the address and `authorization` from the account.
-/// A [text] holding a lone surrogate or a noncharacter is refused when
-/// written as JSON or read back, as checked_json refuses it.
+/// [text] never holds a lone surrogate or a noncharacter, so a body can
+/// always be written as JSON.
 final class RequestBody {
-  const RequestBody(this.text, this.contentType);
+  const RequestBody._(this.text, this.contentType);
+
+  /// [text] as [contentType], or null when [text] holds a lone surrogate
+  /// (half of a UTF-16 pair) or a noncharacter such as U+FFFE. `jsonEncode`
+  /// escapes the first but writes the second as it is, so JSON it wrote can
+  /// still be refused here.
+  static RequestBody? of(String text, ContentType contentType) =>
+      isInterchangeText(text) ? RequestBody._(text, contentType) : null;
 
   final String text;
   final ContentType contentType;

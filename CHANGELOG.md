@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.14.0
+
+**Breaking:** `RequestBody(text, contentType)` is
+`RequestBody.of(text, contentType)`, which returns null when the text holds
+a lone surrogate or a noncharacter such as U+FFFE. Such a body could be
+built before, and then threw when its request was written as JSON. The JSON
+is the same, and nothing new is refused when reading it.
+
 ## 0.13.0
 
 On is_account_vocabulary ^0.2.0, which replaces is_sign_in_vocabulary:

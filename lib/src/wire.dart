@@ -385,7 +385,7 @@ SendsBuiltFile decodeSendsBuiltFile(JsonValue json) => readOrRefuse(
 
 /// A file save's consent as a grant carries it: `mostBytes` and the
 /// required `suit`, and nothing else.
-(SavesBodyToFile, Suit) _decodeGrantedSave(JsonValue json) =>
+(SavesBodyToFile, NumberedSuit) _decodeGrantedSave(JsonValue json) =>
     json.asObject().strictly((r) {
       final most = r.value('mostBytes');
       return (
@@ -394,13 +394,13 @@ SendsBuiltFile decodeSendsBuiltFile(JsonValue json) => readOrRefuse(
               most.path,
               const WantedPhrase('a whole number from 1 to 16777216'),
             )),
-        r.parsed('suit', Suit.parse, _suitWanted),
+        r.parsed('suit', NumberedSuit.parse, _suitWanted),
       );
     });
 
 /// A file send's consent as a grant carries it: `mostBytes` and the
 /// required `suit`, and nothing else.
-(SendsBuiltFile, Suit) _decodeGrantedSend(JsonValue json) =>
+(SendsBuiltFile, NumberedSuit) _decodeGrantedSend(JsonValue json) =>
     json.asObject().strictly((r) {
       final most = r.value('mostBytes');
       return (
@@ -409,11 +409,11 @@ SendsBuiltFile decodeSendsBuiltFile(JsonValue json) => readOrRefuse(
               most.path,
               const WantedPhrase('a whole number from 1 to 16777216'),
             )),
-        r.parsed('suit', Suit.parse, _suitWanted),
+        r.parsed('suit', NumberedSuit.parse, _suitWanted),
       );
     });
 
-const _suitWanted = WantedPhrase('a suit, <agency>-suit-<n> or root');
+const _suitWanted = WantedPhrase('a numbered suit, <agency>-suit-<n>');
 
 SavesBodyToFile _decodeSaves(JsonValue json) => json.asObject().strictly((r) {
   final most = r.value('mostBytes');

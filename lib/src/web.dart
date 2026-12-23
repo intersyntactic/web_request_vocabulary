@@ -683,7 +683,7 @@ final class GrantedRequest {
     ProposedRequest proposed,
     RedirectRule redirects, {
     required SavesBodyToFile saves,
-    required Suit suit,
+    required NumberedSuit suit,
   }) {
     if (proposed.keepTo == null) return null;
     return _granted(
@@ -710,7 +710,7 @@ final class GrantedRequest {
     RedirectRule redirects, {
     required SendsBuiltFile sends,
     required ResponseBodyRule keeps,
-    required Suit suit,
+    required NumberedSuit suit,
   }) {
     if (proposed.body is! BuiltFile ||
         redirects != const FollowsNoRedirect() ||
@@ -785,12 +785,14 @@ final class GrantedRequest {
 /// What a [GrantedRequest.savingToFile] carries: the rule's [consent], and
 /// the [suit] running the request's trajectory, whose fetched folder alone
 /// takes the file. Made only with a grant, so a file save always names a
-/// suit and no other grant does.
+/// suit and no other grant does. The suit is numbered: only a numbered suit
+/// is emptied between trajectories, so `root`'s folders would hold every
+/// trajectory's files at once.
 final class GrantedFileSave {
   const GrantedFileSave._(this.consent, this.suit);
 
   final SavesBodyToFile consent;
-  final Suit suit;
+  final NumberedSuit suit;
 }
 
 /// What a [GrantedRequest.sendingBuiltFile] carries: the rule's [consent],
@@ -801,7 +803,7 @@ final class GrantedFileSend {
   const GrantedFileSend._(this.consent, this.suit);
 
   final SendsBuiltFile consent;
-  final Suit suit;
+  final NumberedSuit suit;
 }
 
 /// A response's body, as its [ProposedRequest.keep] asked and its

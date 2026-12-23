@@ -48,7 +48,7 @@ final _docx = ContentType.parse(
 )!;
 
 final _toFile = ProposedRequest.fetchingToFile(_origin, path: _path);
-final _suit = Suit.parse('ens-suit-2')!;
+final _suit = NumberedSuit.parse('ens-suit-2')!;
 final _saves = SavesBodyToFile.upTo(1024 * 1024)!;
 final _sends = SendsBuiltFile.upTo(1024 * 1024)!;
 
@@ -474,7 +474,7 @@ void main() {
           throwsA(isA<JsonFieldException>()),
           reason: '$key with no suit',
         );
-        for (final bad in ['ens-loop-2', 'nobody', '', 'ens-suit-0']) {
+        for (final bad in ['root', 'ens-loop-2', 'nobody', '', 'ens-suit-0']) {
           expect(
             () => decodeGrantedRequest(
               _with(json, {

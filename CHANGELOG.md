@@ -21,8 +21,9 @@ body becomes a closed set.
   `TextRequestBody.of` that refused its text can't quietly become a request
   with no body.
 - A file grant names its suit (is_trajectory_os_user_vocabulary's
-  `Suit`): `GrantedRequest.savingToFile(..., suit:)` and
-  `sendingBuiltFile(..., suit:)` require the suit running the request's
+  `NumberedSuit`, never `root`, whose folders no trajectory's close
+  empties): `GrantedRequest.savingToFile(..., suit:)` and
+  `sendingBuiltFile(..., suit:)` require the numbered suit running the request's
   trajectory, and the grant holds it with the rule's consent as a
   `GrantedFileSave` or `GrantedFileSend`. So `savesToFile` and
   `sendsBuiltFile` are now those, not the bare consents. Only that suit's

@@ -81,11 +81,20 @@ Map<String, Object?> _proposedMap(ProposedRequest request) => {
   'account': request.account == null ? null : encodeAccount(request.account!),
   if (request.body case final body?) 'body': encodeRequestBody(body),
   if (request.keep != BodyToKeep.none) 'keep': encodeBodyToKeep(request.keep),
-  if (request.keepTo != null) 'keepTo': _KeepToName.fileByHash.name,
+  if (request.keepTo case final keepTo?) 'keepTo': encodeFileByHash(keepTo),
 };
 
 /// The `keepTo` marker of a [FileByHash] on the wire.
 enum _KeepToName { fileByHash }
+
+Object? encodeFileByHash(FileByHash keepTo) => _KeepToName.fileByHash.name;
+
+/// A `keepTo` read back: `"fileByHash"`, and nothing else.
+FileByHash decodeFileByHash(JsonValue json) => parsedOrRefuse(
+  json,
+  (s) => _KeepToName.values.asNameMap()[s] == null ? null : const FileByHash(),
+  DecodedValueKind.fileByHash,
+);
 
 /// A proposal read back. Any field it doesn't read is refused, a grant's
 /// `redirects` and `keeps` included: only the airlock grants, so a
@@ -450,10 +459,7 @@ ProposedRequest _fetchToFile(
       const WantedPhrase('absent, since only a GET saves to a file'),
     );
   }
-  keepToJson.asParsed(
-    (s) => _KeepToName.values.asNameMap()[s],
-    const WantedPhrase('"fileByHash"'),
-  );
+  decodeFileByHash(keepToJson);
   if (keptJson != null && kept != BodyToKeep.none) {
     throw JsonFieldException.at(
       keptJson.path,

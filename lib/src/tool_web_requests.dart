@@ -105,10 +105,7 @@ final class WebFetch {
       if (keepToJson == null) {
         return WebFetch(origin, path: path, account: account, keep: keep);
       }
-      keepToJson.asParsed(
-        (s) => s == _fileByHash ? const FileByHash() : null,
-        const WantedPhrase('"fileByHash"'),
-      );
+      decodeFileByHash(keepToJson);
       if (keep != BodyToKeep.none) {
         throw JsonFieldException.at(
           keepJson.path,
@@ -118,8 +115,6 @@ final class WebFetch {
       return WebFetch.toFile(origin, path: path, account: account);
     }),
   );
-
-  static const _fileByHash = 'fileByHash';
 
   final Origin origin;
   final WebPath path;
@@ -154,6 +149,6 @@ final class WebFetch {
       null => null,
     },
     'keep': encodeBodyToKeep(keep),
-    if (keepTo != null) 'keepTo': _fileByHash,
+    if (keepTo case final keepTo?) 'keepTo': encodeFileByHash(keepTo),
   };
 }

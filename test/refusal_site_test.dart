@@ -386,6 +386,7 @@ void main() {
         'decodeRequestBody',
         'decodeSavesBodyToFile',
         'decodeSendsBuiltFile',
+        'decodeFileByHash',
         'decodeProposedRequest',
         'decodeToolProposedRequest',
         'decodePathOrFilledTemplate',

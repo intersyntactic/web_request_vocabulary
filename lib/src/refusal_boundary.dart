@@ -23,6 +23,7 @@ enum DecodedValueKind {
   webFetch(WantedPhrase('a web fetch')),
   savesBodyToFile(WantedPhrase('consent to save a body to a file')),
   sendsBuiltFile(WantedPhrase('consent to send a built file')),
+  fileByHash(WantedPhrase('"fileByHash"')),
   pathOrTemplate(WantedPhrase('a path, or a template and its fills'));
 
   const DecodedValueKind(this.phrase);

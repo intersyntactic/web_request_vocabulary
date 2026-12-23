@@ -88,7 +88,7 @@ WordTextWindow decodeWordTextWindow(JsonValue json) => readOrRefuse(
           readerVersion: r.parsed(
             'readerVersion',
             DocxModuleVersion.parse,
-            const WantedPhrase('a version, major.minor.patch'),
+            _versionWanted,
           ),
           cutFrom: r.parsedOrNull('cutFrom', Sha256.parse, _sha256Wanted),
         ) ??
@@ -119,7 +119,10 @@ Object? encodeGrantedRequest(GrantedRequest request) => {
   if (request.savesToFile case final saves?)
     'savesToFile': {'mostBytes': saves.mostBytes},
   if (request.readsWordText case final reads?)
-    'readsWordText': {'mostChars': reads.mostChars},
+    'readsWordText': {
+      'mostChars': reads.mostChars,
+      'readerVersion': reads.readerVersion.value,
+    },
 };
 
 /// A granted request read back, as a driver's service receives it: the
@@ -287,7 +290,7 @@ Never _refusedGrant(
 /// Whether [proposed] has a window that [reads] covers.
 bool _readsFits(ProposedRequest proposed, JsonValue reads) =>
     switch (proposed.readAs) {
-      final window? => window.maxChars <= _decodeReads(reads).mostChars,
+      final window? => _decodeReads(reads).covers(window),
       null => false,
     };
 
@@ -302,10 +305,17 @@ SavesBodyToFile _decodeSaves(JsonValue json) => json.asObject().strictly((r) {
 
 ReadsWordText _decodeReads(JsonValue json) => json.asObject().strictly((r) {
   final most = r.value('mostChars');
-  return ReadsWordText.upTo(most.asInteger()) ??
+  return ReadsWordText.upTo(
+        most.asInteger(),
+        readerVersion: r.parsed(
+          'readerVersion',
+          DocxModuleVersion.parse,
+          _versionWanted,
+        ),
+      ) ??
       (throw JsonFieldException.at(
         most.path,
-        const WantedPhrase('a whole number, 1 or more'),
+        const WantedPhrase('a whole number from 1 to 1000000'),
       ));
 });
 
@@ -366,16 +376,10 @@ ProposedRequest _readingWordText(
       const WantedPhrase('absent, since only a GET reads a document'),
     );
   }
-  if (kept != BodyToKeep.text) {
-    if (keptJson != null) {
-      throw JsonFieldException.at(
-        keptJson.path,
-        const WantedPhrase('"text", since a Word document is read as text'),
-      );
-    }
+  if (keptJson != null && kept != BodyToKeep.none) {
     throw JsonFieldException.at(
-      readAsJson.path,
-      const WantedPhrase('absent, since this request keeps no text'),
+      keptJson.path,
+      const WantedPhrase('absent, since only the window is kept'),
     );
   }
   return ProposedRequest.readingWordText(
@@ -765,28 +769,31 @@ SuccessfulResponse _successful(
   final bodyJson = r.valueOrNull('body');
   final body = bodyJson == null ? const NoBody() : decodeResponseBody(bodyJson);
   if (r.valueOrNull('wordTextCut') case final cutJson?) {
-    if (bodyJson != null && body is! TextBody) {
-      throw JsonFieldException.at(
-        bodyJson.path,
-        const WantedPhrase('a text body, or absent'),
+    final cut = _decodeCut(cutJson);
+    if (bodyJson == null) {
+      return SuccessfulResponse.cutFromWordDocument(
+        status,
+        cut,
+        redirects: redirects,
       );
     }
-    return SuccessfulResponse.cutFromWordDocument(
-      status,
-      cutJson.asObject().strictly((c) {
-        final total = c.value('totalChars');
-        return WordTextCut.of(
-              sha256: c.parsed('sha256', Sha256.parse, _sha256Wanted),
-              totalChars: total.asInteger(),
-            ) ??
-            (throw JsonFieldException.at(
-              total.path,
-              const WantedPhrase('a whole number, 0 or more'),
-            ));
-      }),
-      text: body is TextBody ? body : null,
-      redirects: redirects,
-    );
+    return switch (body) {
+      final TextBody text => SuccessfulResponse.cutFromWordDocument(
+        status,
+        cut,
+        text: text,
+        redirects: redirects,
+      ),
+      BodyTooLargeToRecord() => SuccessfulResponse.cutTooLargeToRecord(
+        status,
+        cut,
+        redirects: redirects,
+      ),
+      NoBody() || BytesBody() || BodyNotKept() => throw JsonFieldException.at(
+        bodyJson.path,
+        const WantedPhrase('a text body, one too large to record, or absent'),
+      ),
+    };
   }
   return SuccessfulResponse(
     status,
@@ -800,7 +807,21 @@ SuccessfulResponse _successful(
   );
 }
 
+/// A [WordTextCut] read back.
+WordTextCut _decodeCut(JsonValue json) => json.asObject().strictly((c) {
+  final total = c.value('totalChars');
+  return WordTextCut.of(
+        sha256: c.parsed('sha256', Sha256.parse, _sha256Wanted),
+        totalChars: total.asInteger(),
+      ) ??
+      (throw JsonFieldException.at(
+        total.path,
+        const WantedPhrase('a whole number, 0 or more'),
+      ));
+});
+
 const _sha256Wanted = WantedPhrase('a sha256 in lowercase hex');
+const _versionWanted = WantedPhrase('a version, major.minor.patch');
 
 // RedirectNotFollowed
 

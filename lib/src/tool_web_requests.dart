@@ -64,13 +64,13 @@ final class WebFetch {
   }) : this._(origin, keep, path, account, null);
 
   /// A fetch of a Word document keeping only [window] of its text, as
-  /// [ProposedRequest.readingWordText]. [keep] is [BodyToKeep.text].
+  /// [ProposedRequest.readingWordText]. [keep] is [BodyToKeep.none].
   const WebFetch.readingWordText(
     Origin origin, {
     required WordTextWindow window,
     WebPath path = WebPath.root,
     Account? account,
-  }) : this._(origin, BodyToKeep.text, path, account, window);
+  }) : this._(origin, BodyToKeep.none, path, account, window);
 
   const WebFetch._(
     this.origin,
@@ -82,7 +82,7 @@ final class WebFetch {
 
   /// [json] as a fetch: `origin`, `path` and `keep`, `account`, which may
   /// be absent or null, and `readAs`, which may be absent and needs `keep`
-  /// to be `text`. Any other field, such as a body or headers, is refused
+  /// to be `none`. Any other field, such as a body or headers, is refused
   /// rather than dropped.
   factory WebFetch.fromJson(JsonValue json) => readOrRefuse(
     json,
@@ -101,10 +101,10 @@ final class WebFetch {
       if (readAsJson == null) {
         return WebFetch(origin, path: path, account: account, keep: keep);
       }
-      if (keep != BodyToKeep.text) {
+      if (keep != BodyToKeep.none) {
         throw JsonFieldException.at(
           keepJson.path,
-          const WantedPhrase('"text", since a Word document is read as text'),
+          const WantedPhrase('"none", since only the window is kept'),
         );
       }
       return WebFetch.readingWordText(

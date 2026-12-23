@@ -143,24 +143,40 @@ final class WordTextWindow {
 }
 
 /// A flight rule's consent to keep a window of a fetched Word document's
-/// text, of at most [mostChars]: what [GrantedRequest.readingWordText]
-/// needs, and what the grant carries to the driver.
+/// text, of at most [mostChars], cut by the reader of [readerVersion] alone:
+/// what [GrantedRequest.readingWordText] needs, and what the grant carries
+/// to the driver.
 final class ReadsWordText {
-  const ReadsWordText._(this.mostChars);
+  const ReadsWordText._(this.mostChars, this.readerVersion);
 
-  /// Consent to keep windows of up to [mostChars], or null when it is
-  /// below 1.
-  static ReadsWordText? upTo(int mostChars) =>
-      mostChars >= 1 ? ReadsWordText._(mostChars) : null;
+  /// The most characters any rule may let one window keep.
+  static const largestCap = 1000000;
+
+  /// Consent to keep windows of up to [mostChars], cut by [readerVersion],
+  /// or null unless [mostChars] is 1 to [largestCap].
+  static ReadsWordText? upTo(
+    int mostChars, {
+    required DocxModuleVersion readerVersion,
+  }) => mostChars >= 1 && mostChars <= largestCap
+      ? ReadsWordText._(mostChars, readerVersion)
+      : null;
 
   final int mostChars;
+  final DocxModuleVersion readerVersion;
+
+  /// Whether [window] is one this consent covers: no wider, and cut by the
+  /// same reader.
+  bool covers(WordTextWindow window) =>
+      window.maxChars <= mostChars && window.readerVersion == readerVersion;
 
   @override
   bool operator ==(Object other) =>
-      other is ReadsWordText && other.mostChars == mostChars;
+      other is ReadsWordText &&
+      other.mostChars == mostChars &&
+      other.readerVersion == readerVersion;
 
   @override
-  int get hashCode => mostChars.hashCode;
+  int get hashCode => Object.hash(mostChars, readerVersion);
 }
 
 /// What a window was cut from: the fetched bytes' [sha256] and how many

@@ -45,14 +45,17 @@ import 'word_text_and_saved_files.dart';
 /// room for, is [StoppedPartway]. It saves a file under that grant alone,
 /// never because [ProposedRequest.keepTo] asks.
 ///
-/// Under [GrantedRequest.readsWordText], it hands the 2xx body to the
-/// reader [WordTextWindow.readerVersion] names, and answers with
+/// Under [GrantedRequest.readsWordText], in place of what
+/// [ProposedRequest.keep] asks, it hands the 2xx body to the reader
+/// [ReadsWordText.readerVersion] names, and answers with
 /// [SuccessfulResponse.cutFromWordDocument]: the body's sha256, the
 /// document's length in characters, and at most [WordTextWindow.maxChars]
 /// characters from [WordTextWindow.offset], refusing a longer answer from
 /// the reader. When [WordTextWindow.cutFrom] names a different sha256 it
-/// keeps no text. A reader that refuses, fails or isn't there is
-/// [StoppedPartway]. It reads a document under that grant alone.
+/// keeps no text, and a window too large to record is
+/// [SuccessfulResponse.cutTooLargeToRecord]. A reader that refuses, fails
+/// or isn't there is [StoppedPartway]. It reads a document under that grant
+/// alone.
 ///
 /// It follows a redirect only when [GrantedRequest.decide], given the count
 /// it has followed, returns a [FollowRedirect]. It fetches the hop's

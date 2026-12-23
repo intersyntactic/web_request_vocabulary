@@ -70,7 +70,7 @@ final _reading = ProposedRequest.readingWordText(
   window: _window(),
 );
 final _saves = SavesBodyToFile.upTo(1024 * 1024)!;
-final _reads = ReadsWordText.upTo(4000)!;
+final _reads = ReadsWordText.upTo(4000, readerVersion: _reader)!;
 
 void main() {
   group('Sha256', () {
@@ -137,7 +137,18 @@ void main() {
         WordTextWindow.of(offset: 0, maxChars: 0, readerVersion: _reader),
         isNull,
       );
-      expect(ReadsWordText.upTo(0), isNull);
+      expect(ReadsWordText.upTo(0, readerVersion: _reader), isNull);
+      expect(
+        ReadsWordText.upTo(ReadsWordText.largestCap, readerVersion: _reader),
+        isNotNull,
+      );
+      expect(
+        ReadsWordText.upTo(
+          ReadsWordText.largestCap + 1,
+          readerVersion: _reader,
+        ),
+        isNull,
+      );
       expect(WordTextCut.of(sha256: _hash, totalChars: -1), isNull);
       expect(WordTextCut.of(sha256: _hash, totalChars: 0), isNotNull);
     });
@@ -152,9 +163,9 @@ void main() {
       expect(_toFile.body, isNull);
     });
 
-    test('a Word text read keeps text, which a zip never is', () {
+    test('a Word text read keeps nothing, whatever the site sends', () {
       expect(_reading.method, Method.get);
-      expect(_reading.keep, BodyToKeep.text);
+      expect(_reading.keep, BodyToKeep.none);
       expect(_reading.readAs, isNotNull);
       expect(_reading.keepTo, isNull);
     });
@@ -229,6 +240,20 @@ void main() {
           ),
           const FollowsNoRedirect(),
           reads: _reads,
+        ),
+        isNull,
+      );
+    });
+
+    test('readingWordText refuses a window for another reader', () {
+      expect(
+        GrantedRequest.readingWordText(
+          _reading,
+          const FollowsNoRedirect(),
+          reads: ReadsWordText.upTo(
+            4000,
+            readerVersion: DocxModuleVersion.parse('0.3.1')!,
+          )!,
         ),
         isNull,
       );
@@ -361,11 +386,12 @@ void main() {
       );
     });
 
-    test('readAs is refused unless the request keeps text', () {
+    test('readAs is refused on a request that keeps its body', () {
       final json = encodeProposedRequest(_reading);
+      expect(_object(json).keys, isNot(contains('keep')));
       expect(
-        () => decodeProposedRequest(_without(json, 'keep')),
-        _refusing('readAs'),
+        () => decodeProposedRequest(_with(json, {'keep': 'text'})),
+        _refusing('keep'),
       );
       expect(
         () => decodeProposedRequest(_with(json, {'keep': 'bytes'})),
@@ -472,7 +498,15 @@ void main() {
       expect(
         () => decodeGrantedRequest(
           _with(json, {
-            'readsWordText': {'mostChars': 3999},
+            'readsWordText': {'mostChars': 3999, 'readerVersion': '0.3.0'},
+          }),
+        ),
+        _refusing('readsWordText'),
+      );
+      expect(
+        () => decodeGrantedRequest(
+          _with(json, {
+            'readsWordText': {'mostChars': 4000, 'readerVersion': '0.3.1'},
           }),
         ),
         _refusing('readsWordText'),
@@ -551,6 +585,17 @@ void main() {
       expect(changed.wordTextCut?.sha256, _hash);
     });
 
+    test('a window too large to record keeps its cut', () {
+      final cut = WordTextCut.of(sha256: _hash, totalChars: 9000)!;
+      final decoded = decodeWebResponse(
+        _overTheWire(
+          encodeWebResponse(SuccessfulResponse.cutTooLargeToRecord(_ok, cut)),
+        ),
+      );
+      expect((decoded as SuccessfulResponse).body, isA<BodyTooLargeToRecord>());
+      expect(decoded.wordTextCut?.totalChars, 9000);
+    });
+
     test('a window of text is refused with a body that is not text', () {
       final json = encodeWebResponse(
         SuccessfulResponse.cutFromWordDocument(
@@ -558,40 +603,44 @@ void main() {
           WordTextCut.of(sha256: _hash, totalChars: 1)!,
         ),
       );
-      expect(
-        () => decodeWebResponse(
-          _with(json, {
-            'body': {'kind': 'bytes', 'base64': 'AA=='},
-          }),
-        ),
-        _refusing('body'),
-      );
+      for (final body in [
+        {'kind': 'bytes', 'base64': 'AA=='},
+        {'kind': 'none'},
+      ]) {
+        expect(
+          () => decodeWebResponse(_with(json, {'body': body})),
+          _refusing('body'),
+        );
+      }
     });
   });
 
   group('WebFetch', () {
-    test('readingWordText keeps text and its request carries the window', () {
-      final fetch = WebFetch.readingWordText(
-        _origin,
-        path: _path,
-        window: _window(),
-      );
-      expect(fetch.keep, BodyToKeep.text);
-      expect(fetch.asRequest.readAs?.maxChars, 4000);
-      expect(fetch.asRequest.keep, BodyToKeep.text);
-      final back = WebFetch.fromJson(_overTheWire(fetch.toJson()));
-      expect(back.readAs?.readerVersion, _reader);
-      expect(back.asRequest.readAs, isNotNull);
-    });
+    test(
+      'readingWordText keeps nothing and its request carries the window',
+      () {
+        final fetch = WebFetch.readingWordText(
+          _origin,
+          path: _path,
+          window: _window(),
+        );
+        expect(fetch.keep, BodyToKeep.none);
+        expect(fetch.asRequest.readAs?.maxChars, 4000);
+        expect(fetch.asRequest.keep, BodyToKeep.none);
+        final back = WebFetch.fromJson(_overTheWire(fetch.toJson()));
+        expect(back.readAs?.readerVersion, _reader);
+        expect(back.asRequest.readAs, isNotNull);
+      },
+    );
 
-    test('readAs is refused on a fetch that does not keep text', () {
+    test('readAs is refused on a fetch that keeps its body', () {
       final json = WebFetch.readingWordText(
         _origin,
         path: _path,
         window: _window(),
       ).toJson();
       expect(
-        () => WebFetch.fromJson(_with(json, {'keep': 'none'})),
+        () => WebFetch.fromJson(_with(json, {'keep': 'text'})),
         _refusing('keep'),
       );
     });

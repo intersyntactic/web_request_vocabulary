@@ -18,13 +18,15 @@ together.
 - `ProposedRequest.readingWordText` and `WebFetch.readingWordText` ask for a
   `WordTextWindow` of a Word document's text: offset, most characters, the
   is_docx_module reader's version and, for paging, the sha256 an earlier
-  window came from. It keeps `BodyToKeep.text`, which a zip never is, so a
-  reader that ignores `readAs` keeps nothing. Only
+  window came from. It keeps `BodyToKeep.none`, so a reader that ignores
+  `readAs` keeps nothing, whatever the site sends. Only
   `GrantedRequest.readingWordText` grants it, taking the rule's
-  `ReadsWordText`, which must allow at least the window's characters. The
-  response is `SuccessfulResponse.cutFromWordDocument`, with a `WordTextCut`
-  (sha256 and the document's length) and the text, or no text when the
-  document is no longer the one `cutFrom` names.
+  `ReadsWordText` (1 to 1,000,000 characters, and the one reader version it
+  allows), which must cover the window. The response is
+  `SuccessfulResponse.cutFromWordDocument`, with a `WordTextCut` (sha256 and
+  the document's length) and the text, or no text when the document is no
+  longer the one `cutFrom` names; or `SuccessfulResponse.cutTooLargeToRecord`
+  when the window doesn't fit the logbook.
 - `GrantedRequest.under` now returns null for either kind of request, so a
   flight director that knows nothing of them refuses them.
 - New types: `Sha256` and `DocxModuleVersion`, each with `parse`.

@@ -146,8 +146,8 @@ final class ProposedRequest {
        );
 
   /// A GET to [origin] for a Word document, keeping only [window] of its
-  /// text. [keep] is [BodyToKeep.text], so a reader that doesn't know
-  /// [readAs] keeps nothing: a .docx is a zip, which isn't UTF-8.
+  /// text. [keep] is [BodyToKeep.none], so a reader that doesn't know
+  /// [readAs] keeps nothing, whatever the site sends.
   const ProposedRequest.readingWordText(
     Origin origin, {
     required WordTextWindow window,
@@ -159,7 +159,7 @@ final class ProposedRequest {
          path,
          account,
          null,
-         BodyToKeep.text,
+         BodyToKeep.none,
          readAs: window,
        );
 
@@ -664,9 +664,8 @@ final class GrantedRequest {
 
   /// [proposed], a [ProposedRequest.readingWordText], granted to keep its
   /// window of text, keeping [KeepsWholeBody]; null when [proposed] has no
-  /// [ProposedRequest.readAs], when its window's
-  /// [WordTextWindow.maxChars] is over [ReadsWordText.mostChars], or under()
-  /// would refuse [redirects]. The caller must already have checked that
+  /// [ProposedRequest.readAs], when [reads] doesn't [ReadsWordText.covers]
+  /// its window, or under() would refuse [redirects]. The caller must already have checked that
   /// the flight rule covering [proposed] consents to reading Word text, and
   /// taken [reads] from that rule.
   static GrantedRequest? readingWordText(
@@ -675,7 +674,7 @@ final class GrantedRequest {
     required ReadsWordText reads,
   }) {
     final window = proposed.readAs;
-    if (window == null || window.maxChars > reads.mostChars) return null;
+    if (window == null || !reads.covers(window)) return null;
     return _granted(
       proposed,
       redirects,
@@ -883,7 +882,8 @@ final class SuccessfulResponse extends WebResponse {
   /// The answer to a [GrantedRequest.readingWordText]: [text] is the
   /// window [cut] from the document. Null when the window's
   /// [WordTextWindow.cutFrom] names a different document than [cut]'s, so
-  /// [body] is [NoBody] and the new sha256 says the document changed.
+  /// [body] is [NoBody] and the new sha256 says the document changed. A
+  /// window too large to record is [SuccessfulResponse.cutTooLargeToRecord].
   SuccessfulResponse.cutFromWordDocument(
     SuccessfulStatus status,
     WordTextCut cut, {
@@ -893,6 +893,21 @@ final class SuccessfulResponse extends WebResponse {
          status,
          null,
          text ?? const NoBody(),
+         redirects,
+         wordTextCut: cut,
+       );
+
+  /// The answer to a [GrantedRequest.readingWordText] whose window was cut
+  /// but is too large for the logbook to record: [body] is
+  /// [BodyTooLargeToRecord], and [cut] still says what it came from.
+  SuccessfulResponse.cutTooLargeToRecord(
+    SuccessfulStatus status,
+    WordTextCut cut, {
+    List<Origin> redirects = const [],
+  }) : this._(
+         status,
+         null,
+         const BodyTooLargeToRecord(),
          redirects,
          wordTextCut: cut,
        );

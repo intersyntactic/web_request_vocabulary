@@ -51,11 +51,10 @@ import 'saved_and_built_files.dart';
 /// A [TextRequestBody] it sends as its text. A [BuiltFile] it sends under
 /// [GrantedRequest.sendsBuiltFile] alone, looking for it only among the
 /// built files of the request's trajectory, never among fetched ones. It
-/// opens the file without following a link, and refuses one that is
-/// missing, not a regular file, or over [SendsBuiltFile.mostBytes]: that is
-/// [NothingRan], since no byte was sent. It hashes the bytes as it sends
-/// them, and stops when they don't match [BuiltFile.sha256], which is
-/// [StoppedPartway].
+/// opens the file without following a link, reads it whole, and checks its
+/// sha256 before sending a byte, then sends the bytes it checked, never the
+/// file read again. A file that is missing, not a regular file, over
+/// [SendsBuiltFile.mostBytes], or not [BuiltFile.sha256] is [NothingRan].
 ///
 /// It follows a redirect only when [GrantedRequest.decide], given the count
 /// it has followed, returns a [FollowRedirect]. It fetches the hop's

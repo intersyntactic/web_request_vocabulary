@@ -2,50 +2,62 @@
 
 ## 0.13.2
 
-Adds, for r4's Word documents, the write: a PUT whose body is Markdown the
-driver builds into a .docx, which only a grant made for it can grant.
-Nothing existing changes, no enum or sealed type a caller switches on gains
-a case, and a message that uses none of it is written exactly as 0.13.1
-wrote it. A 0.13.1 reader refuses the new keys, so the programs that use
-them deploy together.
+Adds a request whose body the driver builds with a named program, and
+renames 0.13.1's Word text read to a read by a named program, so nothing in
+this package is about one document format: which program runs, and every
+other choice, is the flight rule's. No enum or sealed type a caller
+switches on gains a case. A 0.13.1 reader refuses the new keys, so the
+programs that use them deploy together.
 
-- `RequestBody.wordDocument(markdown, writerVersion:)` is a body the driver
-  builds with the is_docx_module writer of that version, sent as the new
-  `ContentType.wordDocument`; the Markdown itself is never sent. It holds at
-  most `RequestBody.mostMarkdownBytes` (1 MiB in UTF-8), what the writer's
-  parser reads. Its `builtAs` is a `WordDocumentFromMarkdown`.
-- `GrantedRequest.puttingWordDocument` is the only grant for it, taking the
-  flight rule's `BuildsWordDocument.by(writerVersion:)`, which must name the
-  body's writer, and the rule's `KeepsJsonFields`, so no write grant keeps a
-  whole answer. It grants only a PUT that keeps text, with
-  `FollowsNoRedirect`, and never a rule that keeps whether there are more
-  pages. The grant carries the consent as `buildsWordDocument`.
-  `GrantedRequest.under` now returns null for a body with `builtAs`, and
-  for one whose content type is a Word document's without it, so text is
-  never sent labelled as one. Whether a PUT may replace an existing
-  document is the rule's path to decide: Graph replaces one unless the
-  query holds `@microsoft.graph.conflictBehavior=fail`.
+**This renames 0.13.1's published read API in a patch release.** 0.13.1
+shipped on 22 Dec, and the only published package that uses its read
+names is is_flight_rules 0.32.1, which is replaced by 0.32.2 on this
+release and retracted. Nothing deployed reads or writes a window yet.
+Moving to 0.14.0 instead would need new releases of the four packages
+that pin ^0.13.0.
+
+- `ProgramRelease`: a program's name (dotted lowercase words, such as
+  `is_docx_module.markdown_to_docx`) and the release that runs,
+  `major.minor.patch`. Two releases are two programs. It names both a body
+  builder and a text reader, and replaces `DocxModuleVersion`.
+- The read is renamed: `WordTextWindow` to `TextWindow`, whose
+  `readerVersion` becomes `reader`, a `ProgramRelease`; `ReadsWordText` to
+  `ReadsText`; `WordTextCut` to `TextCut`; `readingWordText` to
+  `readingText` on `ProposedRequest`, `WebFetch` and `GrantedRequest`;
+  `SuccessfulResponse.cutFromWordDocument` to `cutFromBody`; the grant's
+  `readsWordText` to `readsText`, and their codecs to match. On the wire,
+  `readsWordText` becomes `readsText`, `wordTextCut` becomes `textCut`, and
+  `readerVersion` becomes `reader: {name, version}`.
+- `RequestBody.builtFrom(source, builder:, contentType:)` is a body the
+  driver builds from its text with that builder and sends as that type; the
+  text itself is never sent. It holds at most `BuildsBody.largestSource`
+  (1 MiB in UTF-8). Its `builtBy` names the builder.
+- `BuildsBody.of(builder:, sends:, method:, mostSourceBytes:)` is a flight
+  rule's consent: which builder, the media type it sends, the method, and
+  the most source bytes (1 to 1 MiB). `GrantedRequest.sendingBuiltBody`
+  grants a built body only when it covers it, and takes the rule's own
+  `ResponseBodyRule`; which of the answer is kept is the rule's to choose.
+  It takes only `FollowsNoRedirect`, since a followed hop would send the
+  built bytes elsewhere. The grant carries the consent as `buildsBody`.
+  `GrantedRequest.under` returns null for a built body.
 - `SuccessfulResponse`, `RedirectNotFollowedResponse` and
-  `UnsuccessfulResponse` take a `builtDocument`, a `BuiltWordDocument`
-  (sha256, size and writer version) naming the bytes sent: a 409 or a 3xx
-  still came after they went. A writer version a rule names must build the
-  same bytes from the same Markdown, so a request that stopped partway
-  still names what it sent.
+  `UnsuccessfulResponse` take a `builtBody`, a `BuiltBody` (sha256, size
+  and builder) naming the bytes sent: a 409 or a 3xx still came after they
+  went. A builder version a rule names must build the same bytes from the
+  same text, so a request that stopped partway still names what it sent.
+- `TextCut` gains a required `start`: where the window really begins,
+  which the reader may put one past the requested offset rather than split
+  an escape from what it escapes. `TextCut.of` takes it and returns
+  null unless 0 <= start <= totalChars, and the wire requires it.
 - `ChangingRequests.fromJson` reads `path` as `{"template": …, "fills":
   {…}}` too, as `WebFetch.fromJson` does. A logged proposal still holds only
   the path it resolves to.
-- `WordTextCut` gains a required `start`: where the window really begins,
-  which the reader may put one past the requested offset rather than split
-  an escape from what it escapes. `WordTextCut.of` takes it and returns
-  null unless 0 <= start <= totalChars, and the wire requires it. This
-  changes 0.13.1's API and wire in a patch, since nothing deployed writes or
-  reads a cut yet.
-- `encodeBuildsWordDocument`/`decodeBuildsWordDocument`, for a rule that
-  holds its consent whole.
+- `encodeBuildsBody`/`decodeBuildsBody`, for a rule that holds its consent
+  whole.
 - `is_web_address_vocabulary` ^0.4.5, whose `PathSegment` allows a set of
   characters rather than refusing a list, so a fill can't hold one that
   NFKC folds to `/`, `:` or `..`, nor a `?` or `#` that would cut off a
-  query after its hole, such as `conflictBehavior=fail`.
+  query after its hole.
 
 ## 0.13.1
 

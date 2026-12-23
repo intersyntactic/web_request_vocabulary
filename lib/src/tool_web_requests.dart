@@ -19,10 +19,11 @@ final class ChangingRequests {
       ? null
       : ChangingRequests._(requests);
 
-  /// [json] as the requests to send, each read by [decodeProposedRequest],
-  /// which refuses a field it doesn't read and a granted redirect rule,
-  /// since only a grant gives one. Refused when it is empty, and at a
-  /// request that is a GET.
+  /// [json] as the requests to send, each read as [decodeProposedRequest]
+  /// reads one, which refuses a field it doesn't read and a granted redirect
+  /// rule, since only a grant gives one. Its `path` may also be an object of
+  /// a `template` and its `fills`, as [WebFetch.fromJson] reads one, and is
+  /// filled here. Refused when it is empty, and at a request that is a GET.
   factory ChangingRequests.fromJson(JsonValue json) =>
       readOrRefuse(json, DecodedValueKind.changingRequests, () {
         final items = json.asList();
@@ -34,7 +35,7 @@ final class ChangingRequests {
         }
         final requests = <ProposedRequest>[
           for (final item in items)
-            switch (decodeProposedRequest(item)) {
+            switch (decodeToolProposedRequest(item)) {
               ProposedRequest(:final method) when method.changing == null =>
                 throw JsonFieldException.at(
                   item.path,
@@ -91,7 +92,7 @@ final class WebFetch {
     DecodedValueKind.webFetch,
     () => json.asObject().strictly((r) {
       final origin = decodeOrigin(r.value('origin'));
-      final path = _pathOrFilledTemplate(r.value('path'));
+      final path = decodePathOrFilledTemplate(r.value('path'));
       final account = r.parsedOrNull(
         'account',
         Account.parse,
@@ -156,31 +157,3 @@ final class WebFetch {
     if (readAs case final window?) 'readAs': encodeWordTextWindow(window),
   };
 }
-
-/// [json] as a path: a string, or a template filled with its `fills`, each
-/// read as one segment and keyed by the hole it fills.
-WebPath _pathOrFilledTemplate(JsonValue json) => switch (json) {
-  JsonString() => decodeWebPath(json),
-  JsonObject() => json.strictly((r) {
-    final template = decodePathTemplate(r.value('template'));
-    final fillsJson = r.value('fills');
-    final fills = {
-      for (final (:key, :value, where: _) in fillsJson.asObject().decodedFields(
-        decodePathSegment,
-      ))
-        key: value,
-    };
-    return template.fill(fills) ??
-        (throw JsonFieldException.at(
-          fillsJson.path,
-          const WantedPhrase("one fill for each of the template's holes"),
-        ));
-  }),
-  JsonList() ||
-  JsonNumber() ||
-  JsonBoolean() ||
-  JsonNull() => throw JsonFieldException.at(
-    json.path,
-    const WantedPhrase('a path, or a template and its fills'),
-  ),
-};

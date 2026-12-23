@@ -1,5 +1,38 @@
 # Changelog
 
+## 0.13.2
+
+Adds, for r4's Word documents, the write: a PUT whose body is Markdown the
+driver builds into a .docx, which only a grant made for it can grant.
+Nothing existing changes, no enum or sealed type a caller switches on gains
+a case, and a message that uses none of it is written exactly as 0.13.1
+wrote it. A 0.13.1 reader refuses the new keys, so the programs that use
+them deploy together.
+
+- `RequestBody.wordDocument(markdown, writerVersion:)` is a body the driver
+  builds with the is_docx_module writer of that version, sent as the new
+  `ContentType.wordDocument`; the Markdown itself is never sent. It holds at
+  most `RequestBody.mostMarkdownBytes` (1 MiB in UTF-8), what the writer's
+  parser reads. Its `builtAs` is a `WordDocumentFromMarkdown`.
+- `GrantedRequest.puttingWordDocument` is the only grant for it, taking the
+  flight rule's `BuildsWordDocument.by(writerVersion:)`, which must name the
+  body's writer, and the rule's `KeepsJsonFields`, so no write grant keeps a
+  whole answer. It grants only a PUT that keeps text, with
+  `FollowsNoRedirect`, and never a rule that keeps whether there are more
+  pages. The grant carries the consent as `buildsWordDocument`.
+  `GrantedRequest.under` now returns null for a body with `builtAs`.
+- `SuccessfulResponse` and `UnsuccessfulResponse` take a `builtDocument`, a
+  `BuiltWordDocument` (sha256, size and writer version) naming the bytes
+  sent: a 409 for a name already taken still came after they went.
+- `ChangingRequests.fromJson` reads `path` as `{"template": …, "fills":
+  {…}}` too, as `WebFetch.fromJson` does. A logged proposal still holds only
+  the path it resolves to.
+- `encodeBuildsWordDocument`/`decodeBuildsWordDocument`, for a rule that
+  holds its consent whole.
+- `is_web_address_vocabulary` ^0.4.4, whose `PathSegment` allows a set of
+  characters rather than refusing a list, so a fill can't hold one that
+  NFKC folds to `/`, `:` or `..`.
+
 ## 0.13.1
 
 Adds, for r4's Word documents, two ways to fetch that only a grant made

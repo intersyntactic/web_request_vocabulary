@@ -143,8 +143,9 @@ enum BodyToKeep { none, text, bytes }
 /// [path] is appended to [origin]'s address. [account] names who it goes as;
 /// null sends under no account. Nothing a caller can write here is a
 /// header: [body] carries the only one, its content type. Made by
-/// [ProposedRequest.get], which takes no body, or [ProposedRequest.change],
-/// so a GET with a body can't be built; or by
+/// [ProposedRequest.get], which takes no body, or [ProposedRequest.change]
+/// or [ProposedRequest.changeWithNoBody], so a GET with a body can't be
+/// built; or by
 /// [ProposedRequest.fetchingToFile], the only way to set [keepTo].
 final class ProposedRequest {
   const ProposedRequest._(
@@ -183,15 +184,27 @@ final class ProposedRequest {
        );
 
   /// A request that changes something at [origin], with [method], carrying
-  /// [body] when there is one.
+  /// [body]. A body is required here, so a [TextRequestBody.of] that refused
+  /// its text can't become a request with none; that is
+  /// [ProposedRequest.changeWithNoBody].
   ProposedRequest.change(
+    Origin origin, {
+    required ChangingMethod method,
+    required RequestBody body,
+    WebPath path = WebPath.root,
+    Account? account,
+    BodyToKeep keep = BodyToKeep.none,
+  }) : this._(origin, method.method, path, account, body, keep);
+
+  /// A request that changes something at [origin], with [method], carrying
+  /// no body, such as a DELETE.
+  ProposedRequest.changeWithNoBody(
     Origin origin, {
     required ChangingMethod method,
     WebPath path = WebPath.root,
     Account? account,
-    RequestBody? body,
     BodyToKeep keep = BodyToKeep.none,
-  }) : this._(origin, method.method, path, account, body, keep);
+  }) : this._(origin, method.method, path, account, null, keep);
 
   final Origin origin;
   final Method method;

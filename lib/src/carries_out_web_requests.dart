@@ -1,4 +1,5 @@
 import 'package:is_outcome_vocabulary/is_outcome_vocabulary.dart';
+import 'package:is_trajectory_os_user_vocabulary/is_trajectory_os_user_vocabulary.dart';
 
 import 'web.dart';
 import 'saved_and_built_files.dart';
@@ -45,12 +46,13 @@ import 'saved_and_built_files.dart';
 /// room for, is [StoppedPartway]. It saves a file under that grant alone,
 /// never because [ProposedRequest.keepTo] asks.
 ///
-/// It saves a fetched file among the fetched files of the request's
-/// trajectory, and nowhere else.
+/// It saves a fetched file only in the fetched folder of the suit it is
+/// given, and with no suit that is [NothingRan].
 ///
 /// A [TextRequestBody] it sends as its text. A [BuiltFile] it sends under
-/// [GrantedRequest.sendsBuiltFile] alone, looking for it only among the
-/// built files of the request's trajectory, never among fetched ones. It
+/// [GrantedRequest.sendsBuiltFile] alone, looking for it only in the built
+/// folder of the suit it is given, never among fetched files, and with no
+/// suit that is [NothingRan]. It
 /// opens the file without following a link, reads it whole, and checks its
 /// sha256 before sending a byte, then sends the bytes it checked, never the
 /// file read again. A file that is missing, not a regular file, over
@@ -83,5 +85,11 @@ import 'saved_and_built_files.dart';
 /// names what was created is the account's API's own format, and a
 /// downloaded file that happens to match it created nothing.
 abstract interface class CarriesOutWebRequests {
-  Future<Outcome<WebResponse>> carryOutWebRequest(GrantedRequest request);
+  /// Carries out [request]. [filesOf] is the suit whose file folders it may
+  /// use, the one running the request's trajectory, so one trajectory's
+  /// files never reach another's request; null for a caller with none.
+  Future<Outcome<WebResponse>> carryOutWebRequest(
+    GrantedRequest request, {
+    required Suit? filesOf,
+  });
 }

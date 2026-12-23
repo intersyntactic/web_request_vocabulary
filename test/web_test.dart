@@ -30,7 +30,7 @@ void main() {
     final path = WebPath.parse('/v1.0/drives/d/x')!;
     final proposed = switch (method.changing) {
       null => ProposedRequest.get(origin, path: path),
-      final changing => ProposedRequest.change(
+      final changing => ProposedRequest.changeWithNoBody(
         origin,
         method: changing,
         path: path,

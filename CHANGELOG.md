@@ -16,6 +16,15 @@ body becomes a closed set.
 - `TextRequestBody.of(text, contentType)` returns null when the text holds
   a lone surrogate or a noncharacter, so a body can always be written as
   JSON. The old public `RequestBody(text, contentType)` constructor is gone.
+- `ProposedRequest.change` requires a body, and
+  `ProposedRequest.changeWithNoBody` makes one with none, so a
+  `TextRequestBody.of` that refused its text can't quietly become a request
+  with no body.
+- `CarriesOutWebRequests.carryOutWebRequest` takes `required Suit? filesOf`
+  (is_trajectory_os_user_vocabulary): the suit whose fetched and built
+  folders the driver may use, the one running the request's trajectory, or
+  null for a caller with none. A file save or a built file with no suit is
+  `NothingRan`, so one trajectory's files never reach another's request.
 - `SendsBuiltFile.upTo(mostBytes)` (1 byte to 16 MiB) is a flight rule's
   consent to send a built file, and `GrantedRequest.sendingBuiltFile` the
   only grant for one, taking the rule's own `ResponseBodyRule` and only

@@ -85,7 +85,7 @@ void main() {
     method: ChangingMethod.post,
     path: WebPath.parse('/v1/messages?x=1')!,
     account: Account.parse('some-bot'),
-    body: TextRequestBody.of('{"text":"hi"}', ContentType.json),
+    body: TextRequestBody.of('{"text":"hi"}', ContentType.json)!,
     keep: BodyToKeep.text,
   );
 
@@ -227,7 +227,7 @@ void main() {
               ProposedRequest.change(
                 origin,
                 method: method,
-                body: TextRequestBody.of('x', ContentType.textPlain),
+                body: TextRequestBody.of('x', ContentType.textPlain)!,
               ),
             ),
           ),

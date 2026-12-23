@@ -249,14 +249,23 @@ ProposedRequest _proposedFrom(
   }
   switch (method.changing) {
     case final changing?:
-      return ProposedRequest.change(
-        origin,
-        method: changing,
-        path: path,
-        account: account,
-        body: body,
-        keep: keep,
-      );
+      return switch (body) {
+        final body? => ProposedRequest.change(
+          origin,
+          method: changing,
+          body: body,
+          path: path,
+          account: account,
+          keep: keep,
+        ),
+        null => ProposedRequest.changeWithNoBody(
+          origin,
+          method: changing,
+          path: path,
+          account: account,
+          keep: keep,
+        ),
+      };
     case null:
       if (bodyJson != null) {
         throw JsonFieldException.at(

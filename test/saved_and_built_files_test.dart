@@ -250,7 +250,7 @@ void main() {
     test('sendingBuiltFile refuses a text body or no body', () {
       for (final proposed in [
         _put(body: TextRequestBody.of('# Q3', _docx)),
-        ProposedRequest.change(_origin, method: ChangingMethod.put),
+        ProposedRequest.changeWithNoBody(_origin, method: ChangingMethod.put),
         _toFile,
       ]) {
         expect(

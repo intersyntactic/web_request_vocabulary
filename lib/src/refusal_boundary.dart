@@ -24,7 +24,7 @@ enum DecodedValueKind {
   wordTextWindow(WantedPhrase('a Word text window')),
   savesBodyToFile(WantedPhrase('consent to save a body to a file')),
   readsWordText(WantedPhrase('consent to keep Word text')),
-  buildsWordDocument(WantedPhrase('consent to build a Word document')),
+  buildsBody(WantedPhrase('consent to send a built body')),
   pathOrTemplate(WantedPhrase('a path, or a template and its fills'));
 
   const DecodedValueKind(this.phrase);

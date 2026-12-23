@@ -1,5 +1,6 @@
 import 'package:is_outcome_vocabulary/is_outcome_vocabulary.dart';
 
+import 'built_bodies.dart';
 import 'web.dart';
 import 'word_text_and_saved_files.dart';
 
@@ -59,17 +60,17 @@ import 'word_text_and_saved_files.dart';
 /// or isn't there is [StoppedPartway]. It reads a document under that grant
 /// alone.
 ///
-/// Under [GrantedRequest.buildsWordDocument], it parses the body's
-/// Markdown with the writer [BuildsWordDocument.writerVersion] names,
-/// builds the .docx and sends those bytes as [ContentType.wordDocument],
-/// never [RequestBody.text] itself; it sends a body with a
-/// [RequestBody.builtAs] under that grant alone. Markdown the writer
-/// refuses, or a writer that fails or isn't there, is [NothingRan]: no byte
-/// was sent. Every [WebResponse] to it carries a [BuiltWordDocument] naming
-/// the bytes sent, and a 2xx body goes to the grant's [KeepsJsonFields] as
-/// any other. A [StoppedPartway] after sending carries none, so a writer
-/// version a rule names must build the same bytes from the same Markdown
-/// (no clock, no random ids), for the logged request to still name them.
+/// Under [GrantedRequest.buildsBody], it builds the body's text with the
+/// one builder [BuildsBody.builder] names, at that version, and sends those
+/// bytes as [RequestBody.contentType], never [RequestBody.text] itself; it
+/// sends a body with a [RequestBody.builtBy] under that grant alone. Text
+/// the builder refuses, or a builder that fails or isn't there, is
+/// [NothingRan]: no byte was sent. Every [WebResponse] to it carries a
+/// [BuiltBody] naming the bytes sent, and a 2xx body goes to the grant's
+/// [GrantedRequest.keeps] as any other. A [StoppedPartway] after sending
+/// carries none, so a builder version a rule names must build the same
+/// bytes from the same text (no clock, no random ids), for the logged
+/// request to still name them.
 ///
 /// It follows a redirect only when [GrantedRequest.decide], given the count
 /// it has followed, returns a [FollowRedirect]. It fetches the hop's

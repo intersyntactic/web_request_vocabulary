@@ -387,7 +387,7 @@ void main() {
         'decodeWordTextWindow',
         'decodeSavesBodyToFile',
         'decodeReadsWordText',
-        'decodeBuildsWordDocument',
+        'decodeBuildsBody',
         'decodeProposedRequest',
         'decodeToolProposedRequest',
         'decodePathOrFilledTemplate',

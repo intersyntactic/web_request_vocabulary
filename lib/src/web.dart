@@ -5,6 +5,7 @@ import 'package:checked_json/checked_json.dart';
 import 'package:is_account_vocabulary/is_account_vocabulary.dart';
 import 'package:is_web_address_vocabulary/is_web_address_vocabulary.dart';
 
+import 'built_bodies.dart';
 import 'json_fields_to_keep.dart';
 import 'word_text_and_saved_files.dart';
 
@@ -54,9 +55,6 @@ final class ContentType {
     'application/x-www-form-urlencoded',
   );
   static const textPlain = ContentType._('text/plain; charset=utf-8');
-  static const wordDocument = ContentType._(
-    'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
-  );
 
   /// [raw] as a media type, or null unless it is `type/subtype` made of
   /// HTTP tokens, each parameter a token `=` a token or a quoted string,
@@ -71,11 +69,6 @@ final class ContentType {
   );
 
   final String value;
-
-  /// Whether this is [wordDocument]'s media type, in any case and with any
-  /// parameters.
-  bool get namesWordDocument =>
-      value.split(';').first.trim().toLowerCase() == wordDocument.value;
 
   @override
   bool operator ==(Object other) =>
@@ -94,55 +87,30 @@ final class ContentType {
 /// A [text] holding a lone surrogate or a noncharacter is refused when
 /// written as JSON or read back, as checked_json refuses it.
 final class RequestBody {
-  const RequestBody(this.text, this.contentType) : builtAs = null;
+  const RequestBody(this.text, this.contentType) : builtBy = null;
 
-  const RequestBody._(this.text, this.contentType, this.builtAs);
+  const RequestBody._(this.text, this.contentType, this.builtBy);
 
-  /// A Word document the driver builds from [markdown] with the
-  /// is_docx_module writer of [writerVersion], sent as
-  /// [ContentType.wordDocument]; null when [markdown] is over
-  /// [mostMarkdownBytes] in UTF-8. Only [GrantedRequest.puttingWordDocument]
-  /// grants it.
-  static RequestBody? wordDocument(
-    String markdown, {
-    required DocxModuleVersion writerVersion,
-  }) => utf8.encode(markdown).length <= mostMarkdownBytes
-      ? RequestBody._(
-          markdown,
-          ContentType.wordDocument,
-          WordDocumentFromMarkdown._(writerVersion),
-        )
+  /// A body the driver builds from [source] with [builder] and sends as
+  /// [contentType]; null when [source] is over [BuildsBody.largestSource]
+  /// in UTF-8. Only [GrantedRequest.sendingBuiltBody] grants it.
+  static RequestBody? builtFrom(
+    String source, {
+    required BodyBuilder builder,
+    required ContentType contentType,
+  }) => utf8.encode(source).length <= BuildsBody.largestSource
+      ? RequestBody._(source, contentType, builder)
       : null;
 
-  /// The most UTF-8 bytes of Markdown a [RequestBody.wordDocument] holds:
-  /// the writer's parser reads no more.
-  static const mostMarkdownBytes = 1024 * 1024;
-
-  /// What reaches the destination when [builtAs] is null; otherwise what it
-  /// is built from.
+  /// What reaches the destination when [builtBy] is null; otherwise what
+  /// it is built from.
   final String text;
   final ContentType contentType;
 
-  /// How the driver turns [text] into what it sends, set only by
-  /// [RequestBody.wordDocument]. A driver that sends a body with one never
+  /// The builder that turns [text] into what is sent, set only by
+  /// [RequestBody.builtFrom]. A driver that sends a body with one never
   /// sends [text] itself.
-  final WordDocumentFromMarkdown? builtAs;
-}
-
-/// How a [RequestBody.wordDocument] is turned into what is sent: its text
-/// is Markdown, parsed and written as a .docx by the is_docx_module writer
-/// of [writerVersion].
-final class WordDocumentFromMarkdown {
-  const WordDocumentFromMarkdown._(this.writerVersion);
-
-  final DocxModuleVersion writerVersion;
-
-  @override
-  bool operator ==(Object other) =>
-      other is WordDocumentFromMarkdown && other.writerVersion == writerVersion;
-
-  @override
-  int get hashCode => writerVersion.hashCode;
+  final BodyBuilder? builtBy;
 }
 
 /// What of a 2xx response's body a [ProposedRequest] asks to keep. Every
@@ -666,7 +634,7 @@ enum WhyHopRefused {
 /// keeping what [keeps] lets through of its body: what a
 /// [CarriesOutWebRequests] is given. Made only by [GrantedRequest.under],
 /// or by the grant made for one kind of request: [savingToFile],
-/// [readingWordText] or [puttingWordDocument].
+/// [readingWordText] or [sendingBuiltBody].
 final class GrantedRequest {
   const GrantedRequest._(
     this.proposed,
@@ -674,7 +642,7 @@ final class GrantedRequest {
     this.keeps, {
     this.savesToFile,
     this.readsWordText,
-    this.buildsWordDocument,
+    this.buildsBody,
   });
 
   /// [proposed], granted to follow [redirects] and keep what [keeps] lets
@@ -686,21 +654,16 @@ final class GrantedRequest {
   /// [proposed] has an account, which such a rule is never paired with; or
   /// [keeps] doesn't [ResponseBodyRule.pairsWith] what [proposed] keeps.
   /// Null, too, for a proposal with a [ProposedRequest.keepTo], a
-  /// [ProposedRequest.readAs] or a body with a [RequestBody.builtAs], which
-  /// only [savingToFile], [readingWordText] and [puttingWordDocument]
-  /// grant: code that knows nothing of them refuses them. And null for a
-  /// body that [ContentType.namesWordDocument] without being built, so text
-  /// is never sent labelled as a Word document.
+  /// [ProposedRequest.readAs] or a body with a [RequestBody.builtBy], which
+  /// only [savingToFile], [readingWordText] and [sendingBuiltBody] grant:
+  /// code that knows nothing of them refuses them.
   static GrantedRequest? under(
     ProposedRequest proposed,
     RedirectRule redirects, {
     required ResponseBodyRule keeps,
   }) {
     if (proposed.keepTo != null || proposed.readAs != null) return null;
-    if (proposed.body case final body?
-        when body.builtAs != null || body.contentType.namesWordDocument) {
-      return null;
-    }
+    if (proposed.body?.builtBy != null) return null;
     if (!keeps.pairsWith(proposed.keep)) return null;
     return _granted(proposed, redirects, keeps);
   }
@@ -746,37 +709,33 @@ final class GrantedRequest {
     );
   }
 
-  /// [proposed], a PUT of a [RequestBody.wordDocument], granted to build
-  /// the document with the writer [builds] names, send it, and keep what
-  /// [keeps] lets through of the answer. Null unless [proposed] is a
-  /// [Method.put] keeping [BodyToKeep.text] whose body [builds]
-  /// [BuildsWordDocument.covers]; and null when [redirects] is not
-  /// [FollowsNoRedirect] or [keeps] keeps whether there are more pages, so
-  /// no grant that keeps a whole body, or an answer's links, can be built
-  /// this way. The caller must already have checked that the flight rule
-  /// covering [proposed] consents to writing Word documents, and taken
-  /// [builds] and [keeps] from that rule.
-  ///
-  /// Whether a PUT replaces a document already at [ProposedRequest.path]
-  /// is the site's to say, not this grant's: Graph replaces one unless the
-  /// path's query holds `@microsoft.graph.conflictBehavior=fail`, so a rule
-  /// that must never replace one covers only paths holding it.
-  static GrantedRequest? puttingWordDocument(
+  /// [proposed], whose body was made by [RequestBody.builtFrom], granted to
+  /// have the driver build it with [BuildsBody.builder] and send it, keeping
+  /// what [keeps] lets through of the answer. Null unless [builds] covers
+  /// [proposed]: the same builder, content type and method, and source text
+  /// of at most [BuildsBody.mostSourceBytes] in UTF-8. Null, too, when
+  /// [keeps] doesn't [ResponseBodyRule.pairsWith] what [proposed] keeps, or
+  /// [redirects] is anything but [FollowsNoRedirect], since a followed hop
+  /// would send the built bytes elsewhere. The caller must already have
+  /// checked that the flight rule covering [proposed] consents to building
+  /// bodies, and taken [builds], [redirects] and [keeps] from that rule.
+  static GrantedRequest? sendingBuiltBody(
     ProposedRequest proposed,
     RedirectRule redirects, {
-    required BuildsWordDocument builds,
-    required KeepsJsonFields keeps,
+    required BuildsBody builds,
+    required ResponseBodyRule keeps,
   }) {
     final body = proposed.body;
-    if (proposed.method != Method.put ||
-        body == null ||
-        !builds.covers(body) ||
+    if (body == null ||
+        body.builtBy != builds.builder ||
+        body.contentType != builds.sends ||
+        proposed.method != builds.method.method ||
+        utf8.encode(body.text).length > builds.mostSourceBytes ||
         redirects != const FollowsNoRedirect() ||
-        keeps.keepsWhetherMorePages ||
         !keeps.pairsWith(proposed.keep)) {
       return null;
     }
-    return _granted(proposed, redirects, keeps, buildsWordDocument: builds);
+    return _granted(proposed, redirects, keeps, buildsBody: builds);
   }
 
   /// [proposed] granted [redirects], unless they escape what it may reach.
@@ -786,7 +745,7 @@ final class GrantedRequest {
     ResponseBodyRule keeps, {
     SavesBodyToFile? savesToFile,
     ReadsWordText? readsWordText,
-    BuildsWordDocument? buildsWordDocument,
+    BuildsBody? buildsBody,
   }) {
     return switch (redirects) {
       RedirectsStayUnder(:final under)
@@ -803,7 +762,7 @@ final class GrantedRequest {
         keeps,
         savesToFile: savesToFile,
         readsWordText: readsWordText,
-        buildsWordDocument: buildsWordDocument,
+        buildsBody: buildsBody,
       ),
     };
   }
@@ -824,10 +783,10 @@ final class GrantedRequest {
   /// only by [readingWordText]. The driver cuts one only under it.
   final ReadsWordText? readsWordText;
 
-  /// The rule's consent to build a Word document from the body's Markdown,
-  /// set only by [puttingWordDocument]. The driver builds and sends one
-  /// only under it.
-  final BuildsWordDocument? buildsWordDocument;
+  /// The rule's consent to build the body with a named builder and send it,
+  /// set only by [sendingBuiltBody]. The driver builds and sends one only
+  /// under it.
+  final BuildsBody? buildsBody;
 
   /// Whether the driver may follow a redirect to [hop], the absolute
   /// address it points to, having already followed [alreadyFollowed]: a
@@ -972,8 +931,8 @@ final class SuccessfulResponse extends WebResponse {
     CreatedId? created,
     ResponseBody body = const NoBody(),
     List<Origin> redirects = const [],
-    BuiltWordDocument? builtDocument,
-  }) : this._(status, created, body, redirects, builtDocument: builtDocument);
+    BuiltBody? builtBody,
+  }) : this._(status, created, body, redirects, builtBody: builtBody);
 
   /// The answer to a [GrantedRequest.savingToFile]: the body went to
   /// [savedFile], and [body] is [NoBody].
@@ -1023,7 +982,7 @@ final class SuccessfulResponse extends WebResponse {
     List<Origin> redirects, {
     this.savedFile,
     this.wordTextCut,
-    this.builtDocument,
+    this.builtBody,
   }) : super(redirects);
 
   @override
@@ -1038,9 +997,9 @@ final class SuccessfulResponse extends WebResponse {
   /// [GrantedRequest.readingWordText].
   final WordTextCut? wordTextCut;
 
-  /// The document the driver built and sent, for a
-  /// [GrantedRequest.puttingWordDocument].
-  final BuiltWordDocument? builtDocument;
+  /// The body the driver built and sent, for a
+  /// [GrantedRequest.sendingBuiltBody].
+  final BuiltBody? builtBody;
 }
 
 /// A 3xx answer the driver did not follow, and [notFollowed], the driver's
@@ -1050,17 +1009,17 @@ final class RedirectNotFollowedResponse extends WebResponse {
     this.status,
     this.notFollowed, {
     List<Origin> redirects = const [],
-    this.builtDocument,
+    this.builtBody,
   }) : super(redirects);
 
   @override
   final RedirectStatus status;
   final RedirectNotFollowed notFollowed;
 
-  /// The document the driver built and sent, for a
-  /// [GrantedRequest.puttingWordDocument]: a PUT is never followed, so its
-  /// 3xx came after the bytes went.
-  final BuiltWordDocument? builtDocument;
+  /// The body the driver built and sent, for a
+  /// [GrantedRequest.sendingBuiltBody]: a request that changes something is
+  /// never followed, so its 3xx came after the bytes went.
+  final BuiltBody? builtBody;
 }
 
 /// A 1xx, 4xx or 5xx answer. [refusedBecause] is why, in the site's own
@@ -1074,16 +1033,15 @@ final class UnsuccessfulResponse extends WebResponse {
     this.status, {
     this.refusedBecause,
     List<Origin> redirects = const [],
-    this.builtDocument,
+    this.builtBody,
   }) : super(redirects);
 
   @override
   final UnsuccessfulStatus status;
   final String? refusedBecause;
 
-  /// The document the driver built and sent, for a
-  /// [GrantedRequest.puttingWordDocument]: a refusal, such as Graph's 409
-  /// for a name already taken under `conflictBehavior=fail`, still came
-  /// after the bytes went.
-  final BuiltWordDocument? builtDocument;
+  /// The body the driver built and sent, for a
+  /// [GrantedRequest.sendingBuiltBody]: a refusal, such as a 409 for a name
+  /// already taken, still came after the bytes went.
+  final BuiltBody? builtBody;
 }

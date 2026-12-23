@@ -4,11 +4,10 @@ import 'package:checked_json/checked_json.dart';
 import 'package:is_account_vocabulary/is_account_vocabulary.dart';
 import 'package:is_web_address_vocabulary/is_web_address_vocabulary.dart';
 
-import 'built_bodies.dart';
 import 'json_fields_to_keep.dart';
 import 'refusal_boundary.dart';
 import 'web.dart';
-import 'text_windows_and_saved_files.dart';
+import 'saved_and_built_files.dart';
 
 // Every public decoder takes a [JsonValue] and reads it through
 // readOrRefuse, so a refusal is a JsonFieldException naming the field by
@@ -36,54 +35,37 @@ ContentType decodeContentType(JsonValue json) =>
 
 // RequestBody
 
-Object? encodeRequestBody(RequestBody body) => {
-  'text': body.text,
-  'contentType': encodeContentType(body.contentType),
-  if (body.builtBy case final builder?) 'builtBy': _encodeRelease(builder),
+Object? encodeRequestBody(RequestBody body) => switch (body) {
+  TextRequestBody(:final text, :final contentType) => {
+    'text': text,
+    'contentType': encodeContentType(contentType),
+  },
+  BuiltFile(:final sha256, :final contentType) => {
+    'builtFile': sha256.hex,
+    'contentType': encodeContentType(contentType),
+  },
 };
 
-/// A request body read back. With `builtBy`, it is a
-/// [RequestBody.builtFrom]: its text no more than
-/// [BuildsBody.largestSource] bytes in UTF-8.
+/// A request body read back: `text` or `builtFile`, never both, and
+/// `contentType`.
 RequestBody decodeRequestBody(JsonValue json) => readOrRefuse(
   json,
   DecodedValueKind.requestBody,
   () => json.asObject().strictly((r) {
-    final textJson = r.value('text');
-    final text = textJson.asString();
     final contentType = decodeContentType(r.value('contentType'));
-    final builtByJson = r.valueOrNull('builtBy');
-    if (builtByJson == null) return RequestBody(text, contentType);
-    return RequestBody.builtFrom(
-          text,
-          builder: _decodeRelease(builtByJson),
-          contentType: contentType,
-        ) ??
+    if (r.valueOrNull('builtFile') case final fileJson?) {
+      return BuiltFile(
+        fileJson.asParsed(Sha256.parse, _sha256Wanted),
+        contentType,
+      );
+    }
+    final textJson = r.value('text');
+    return TextRequestBody.of(textJson.asString(), contentType) ??
         (throw JsonFieldException.at(
           textJson.path,
-          const WantedPhrase('text of at most 1048576 bytes in UTF-8'),
+          const WantedPhrase('text with no lone surrogate or noncharacter'),
         ));
   }),
-);
-
-Map<String, Object?> _encodeRelease(ProgramRelease builder) => {
-  'name': builder.name,
-  'version': builder.version,
-};
-
-/// A [ProgramRelease] read back: `name` and `version`, and nothing else.
-ProgramRelease _decodeRelease(JsonValue json) => json.asObject().strictly(
-  (r) =>
-      ProgramRelease.parse(
-        name: r.string('name'),
-        version: r.string('version'),
-      ) ??
-      (throw JsonFieldException.at(
-        json.path,
-        const WantedPhrase(
-          'a program name of lowercase words and a version major.minor.patch',
-        ),
-      )),
 );
 
 // ProposedRequest
@@ -98,39 +80,10 @@ Map<String, Object?> _proposedMap(ProposedRequest request) => {
   if (request.body case final body?) 'body': encodeRequestBody(body),
   if (request.keep != BodyToKeep.none) 'keep': encodeBodyToKeep(request.keep),
   if (request.keepTo != null) 'keepTo': _KeepToName.fileByHash.name,
-  if (request.readAs case final window?) 'readAs': encodeTextWindow(window),
 };
 
 /// The `keepTo` marker of a [FileByHash] on the wire.
 enum _KeepToName { fileByHash }
-
-Object? encodeTextWindow(TextWindow window) => {
-  'offset': window.offset,
-  'maxChars': window.maxChars,
-  'reader': _encodeRelease(window.reader),
-  'cutFrom': ?window.cutFrom?.hex,
-};
-
-/// A window read back: `cutFrom` may be absent, and nothing else.
-TextWindow decodeTextWindow(JsonValue json) => readOrRefuse(
-  json,
-  DecodedValueKind.textWindow,
-  () => json.asObject().strictly(
-    (r) =>
-        TextWindow.of(
-          offset: r.integer('offset'),
-          maxChars: r.integer('maxChars'),
-          reader: _decodeRelease(r.value('reader')),
-          cutFrom: r.parsedOrNull('cutFrom', Sha256.parse, _sha256Wanted),
-        ) ??
-        (throw JsonFieldException.at(
-          json.path,
-          const WantedPhrase(
-            'an offset of 0 or more and maxChars of 1 or more',
-          ),
-        )),
-  ),
-);
 
 /// A proposal read back. Any field it doesn't read is refused, a grant's
 /// `redirects` and `keeps` included: only the airlock grants, so a
@@ -194,19 +147,17 @@ Object? encodeGrantedRequest(GrantedRequest request) => {
   'keeps': encodeResponseBodyRule(request.keeps),
   if (request.savesToFile case final saves?)
     'savesToFile': encodeSavesBodyToFile(saves),
-  if (request.readsText case final reads?) 'readsText': encodeReadsText(reads),
-  if (request.buildsBody case final builds?)
-    'buildsBody': encodeBuildsBody(builds),
+  if (request.sendsBuiltFile case final sends?)
+    'sendsBuiltFile': encodeSendsBuiltFile(sends),
 };
 
 /// A granted request read back, as a driver's service receives it: the
 /// proposed fields, a required `redirects` rule, which, when it stays
 /// under a prefix, covers the request itself, and a required `keeps` rule,
 /// which keeps JSON fields only of a request that keeps text. A request
-/// with `keepTo` needs `savesToFile` and one with `readAs` needs
-/// `readsText`, each with the `wholeBody` rule; one whose body has
-/// `builtBy` needs `buildsBody`, with the `none` redirect rule. Each is
-/// refused on any other request.
+/// with `keepTo` needs `savesToFile`, with the `wholeBody` rule; one whose
+/// body is a built file needs `sendsBuiltFile`, with the `none` redirect
+/// rule. Each consent is refused on any other request.
 GrantedRequest decodeGrantedRequest(JsonValue json) => readOrRefuse(
   json,
   DecodedValueKind.grantedRequest,
@@ -217,62 +168,36 @@ GrantedRequest decodeGrantedRequest(JsonValue json) => readOrRefuse(
     final keeps = decodeResponseBodyRule(keepsJson);
     final proposed = _proposedFrom(r);
     final savesJson = r.valueOrNull('savesToFile');
-    final readsJson = r.valueOrNull('readsText');
-    final buildsJson = r.valueOrNull('buildsBody');
-    if (buildsJson != null) {
-      return _sendingBuiltBody(
+    final sendsJson = r.valueOrNull('sendsBuiltFile');
+    final granted = switch ((savesJson, sendsJson)) {
+      (_?, final sends?) => throw JsonFieldException.at(
+        sends.path,
+        const WantedPhrase('absent, since this grant saves to a file'),
+      ),
+      (final saves?, null) => _savingToFile(
         proposed,
         (redirects, redirectsJson),
         (keeps, keepsJson),
-        buildsJson,
-        savesJson ?? readsJson,
-      );
-    }
-    if (proposed.body?.builtBy != null) {
-      throw JsonFieldException.at(
+        saves,
+      ),
+      (null, final sends?) => _sendingBuiltFile(
+        proposed,
+        (redirects, redirectsJson),
+        (keeps, keepsJson),
+        sends,
+      ),
+      (null, null) when proposed.keepTo != null => throw JsonFieldException.at(
         json.path,
-        const WantedPhrase('a grant with buildsBody, for a built body'),
-      );
-    }
-    if (savesJson != null || readsJson != null) {
-      if (keeps != const KeepsWholeBody()) {
-        throw JsonFieldException.at(
-          keepsJson.path,
-          const WantedPhrase('the wholeBody rule'),
-        );
-      }
-      if (savesJson != null && readsJson != null) {
-        throw JsonFieldException.at(
-          readsJson.path,
-          const WantedPhrase('absent, since this grant saves to a file'),
-        );
-      }
-    }
-    final granted = switch ((savesJson, readsJson)) {
-      (final saves?, _) =>
-        GrantedRequest.savingToFile(
-              proposed,
-              redirects,
-              saves: _decodeSaves(saves),
-            ) ??
-            _refusedGrant(saves, redirectsJson, proposed.keepTo == null),
-      (_, final reads?) =>
-        GrantedRequest.readingText(
-              proposed,
-              redirects,
-              reads: _decodeReads(reads),
-            ) ??
-            _refusedGrant(reads, redirectsJson, !_readsFits(proposed, reads)),
-      (null, null) when proposed.keepTo != null || proposed.readAs != null =>
+        const WantedPhrase(
+          'a grant with savesToFile, for a request with keepTo',
+        ),
+      ),
+      (null, null) when proposed.body is BuiltFile =>
         throw JsonFieldException.at(
           json.path,
-          proposed.keepTo != null
-              ? const WantedPhrase(
-                  'a grant with savesToFile, for a request with keepTo',
-                )
-              : const WantedPhrase(
-                  'a grant with readsText, for a request with readAs',
-                ),
+          const WantedPhrase(
+            'a grant with sendsBuiltFile, for a request sending a built file',
+          ),
         ),
       (null, null) => GrantedRequest.under(proposed, redirects, keeps: keeps),
     };
@@ -310,32 +235,17 @@ ProposedRequest _proposedFrom(
   final body = bodyJson == null ? null : decodeRequestBody(bodyJson);
   final keepJson = r.valueOrNull('keep');
   final keep = keepJson == null ? BodyToKeep.none : decodeBodyToKeep(keepJson);
-  final keepToJson = r.valueOrNull('keepTo');
-  final readAsJson = r.valueOrNull('readAs');
-  if (keepToJson != null || readAsJson != null) {
+  if (r.valueOrNull('keepTo') case final keepToJson?) {
     if (bodyJson != null) {
       throw JsonFieldException.at(
         bodyJson.path,
         const WantedPhrase('absent, since a GET carries no body'),
       );
     }
-    if (keepToJson != null) {
-      return _fetchToFile(
-        origin,
-        path,
-        account,
-        method,
-        (keep, keepJson),
-        keepToJson,
-        readAsJson,
-      );
-    }
-    if (readAsJson != null) {
-      return _readingText(origin, path, account, method, (
-        keep,
-        keepJson,
-      ), readAsJson);
-    }
+    return _fetchToFile(origin, path, account, method, (
+      keep,
+      keepJson,
+    ), keepToJson);
   }
   switch (method.changing) {
     case final changing?:
@@ -363,77 +273,75 @@ ProposedRequest _proposedFrom(
   }
 }
 
-/// Names what a dedicated grant refused: its own consent field when
-/// [consentDoesNotFit], otherwise the redirect rule.
-Never _refusedGrant(
-  JsonValue consent,
-  JsonValue redirectsJson,
-  bool consentDoesNotFit,
-) {
-  if (consentDoesNotFit) {
-    throw JsonFieldException.at(
-      consent.path,
-      const WantedPhrase('consent that fits this request'),
-    );
-  }
-  throw JsonFieldException.at(
-    redirectsJson.path,
-    const WantedPhrase('a rule this request can be granted under'),
-  );
-}
-
-/// A [GrantedRequest.sendingBuiltBody] read back, refusing at the field
-/// that doesn't fit: another grant's consent, a redirect rule other than
-/// `none`, a `keeps` rule that doesn't pair with the request, or consent
-/// that doesn't cover it.
-GrantedRequest _sendingBuiltBody(
+/// A [GrantedRequest.savingToFile] read back, refusing at the field that
+/// doesn't fit: a rule other than `wholeBody`, a request with no `keepTo`,
+/// or a redirect rule it can't be granted under.
+GrantedRequest _savingToFile(
   ProposedRequest proposed,
   (RedirectRule, JsonValue) redirects,
   (ResponseBodyRule, JsonValue) keeps,
-  JsonValue buildsJson,
-  JsonValue? otherConsentJson,
+  JsonValue savesJson,
 ) {
   final (redirectRule, redirectsJson) = redirects;
   final (bodyRule, keepsJson) = keeps;
-  if (otherConsentJson != null) {
-    throw JsonFieldException.at(
-      otherConsentJson.path,
-      const WantedPhrase('absent, since this grant sends a built body'),
-    );
-  }
-  final builds = _decodeBuilds(buildsJson);
-  if (redirectRule != const FollowsNoRedirect()) {
-    throw JsonFieldException.at(
-      redirectsJson.path,
-      const WantedPhrase('the none rule, for a grant that sends a built body'),
-    );
-  }
-  if (!bodyRule.pairsWith(proposed.keep)) {
+  final saves = _decodeSaves(savesJson);
+  if (bodyRule != const KeepsWholeBody()) {
     throw JsonFieldException.at(
       keepsJson.path,
-      const WantedPhrase('a rule this request can be granted under'),
+      const WantedPhrase('the wholeBody rule'),
     );
   }
-  return GrantedRequest.sendingBuiltBody(
-        proposed,
-        redirectRule,
-        builds: builds,
-        keeps: bodyRule,
-      ) ??
+  if (proposed.keepTo == null) {
+    throw JsonFieldException.at(
+      savesJson.path,
+      const WantedPhrase('consent that fits this request'),
+    );
+  }
+  return GrantedRequest.savingToFile(proposed, redirectRule, saves: saves) ??
       (throw JsonFieldException.at(
-        buildsJson.path,
-        const WantedPhrase('consent that fits this request'),
+        redirectsJson.path,
+        const WantedPhrase('a rule this request can be granted under'),
       ));
 }
 
-/// Whether [proposed] has a window that [reads] covers.
-bool _readsFits(ProposedRequest proposed, JsonValue reads) =>
-    switch (proposed.readAs) {
-      final window? => _decodeReads(reads).covers(window),
-      null => false,
-    };
+/// A [GrantedRequest.sendingBuiltFile] read back, refusing at the field
+/// that doesn't fit: a request whose body is not a built file, a redirect
+/// rule other than `none`, or a `keeps` rule that doesn't pair with the
+/// request.
+GrantedRequest _sendingBuiltFile(
+  ProposedRequest proposed,
+  (RedirectRule, JsonValue) redirects,
+  (ResponseBodyRule, JsonValue) keeps,
+  JsonValue sendsJson,
+) {
+  final (redirectRule, redirectsJson) = redirects;
+  final (bodyRule, keepsJson) = keeps;
+  final sends = _decodeSends(sendsJson);
+  if (proposed.body is! BuiltFile) {
+    throw JsonFieldException.at(
+      sendsJson.path,
+      const WantedPhrase('consent that fits this request'),
+    );
+  }
+  if (redirectRule != const FollowsNoRedirect()) {
+    throw JsonFieldException.at(
+      redirectsJson.path,
+      const WantedPhrase('the none rule, for a grant that sends a built file'),
+    );
+  }
+  return GrantedRequest.sendingBuiltFile(
+        proposed,
+        redirectRule,
+        sends: sends,
+        keeps: bodyRule,
+      ) ??
+      (throw JsonFieldException.at(
+        keepsJson.path,
+        const WantedPhrase('a rule this request can be granted under'),
+      ));
+}
 
-// SavesBodyToFile and ReadsText
+// SavesBodyToFile and SendsBuiltFile
 
 Object? encodeSavesBodyToFile(SavesBodyToFile saves) => {
   'mostBytes': saves.mostBytes,
@@ -447,51 +355,17 @@ SavesBodyToFile decodeSavesBodyToFile(JsonValue json) => readOrRefuse(
   () => _decodeSaves(json),
 );
 
-Object? encodeReadsText(ReadsText reads) => {
-  'mostChars': reads.mostChars,
-  'reader': _encodeRelease(reads.reader),
+Object? encodeSendsBuiltFile(SendsBuiltFile sends) => {
+  'mostBytes': sends.mostBytes,
 };
 
-/// A rule's consent to keep a window of text, read back: `mostChars`, 1 to
-/// 1,000,000, and `reader`, and nothing else.
-ReadsText decodeReadsText(JsonValue json) =>
-    readOrRefuse(json, DecodedValueKind.readsText, () => _decodeReads(json));
-
-Object? encodeBuildsBody(BuildsBody builds) => {
-  'builder': _encodeRelease(builds.builder),
-  'sends': encodeContentType(builds.sends),
-  'method': encodeMethod(builds.method.method),
-  'mostSourceBytes': builds.mostSourceBytes,
-};
-
-/// A rule's consent to send a built body, read back: `builder`, `sends`,
-/// a `method` that changes something, and `mostSourceBytes`, 1 to
-/// 1048576, and nothing else.
-BuildsBody decodeBuildsBody(JsonValue json) =>
-    readOrRefuse(json, DecodedValueKind.buildsBody, () => _decodeBuilds(json));
-
-BuildsBody _decodeBuilds(JsonValue json) => json.asObject().strictly((r) {
-  final builder = _decodeRelease(r.value('builder'));
-  final sends = decodeContentType(r.value('sends'));
-  final methodJson = r.value('method');
-  final method =
-      decodeMethod(methodJson).changing ??
-      (throw JsonFieldException.at(
-        methodJson.path,
-        const WantedPhrase('a method that changes something'),
-      ));
-  final most = r.value('mostSourceBytes');
-  return BuildsBody.of(
-        builder: builder,
-        sends: sends,
-        method: method,
-        mostSourceBytes: most.asInteger(),
-      ) ??
-      (throw JsonFieldException.at(
-        most.path,
-        const WantedPhrase('a whole number from 1 to 1048576'),
-      ));
-});
+/// A rule's consent to send a built file, read back: `mostBytes`, 1 to
+/// 16 MiB, and nothing else.
+SendsBuiltFile decodeSendsBuiltFile(JsonValue json) => readOrRefuse(
+  json,
+  DecodedValueKind.sendsBuiltFile,
+  () => _decodeSends(json),
+);
 
 SavesBodyToFile _decodeSaves(JsonValue json) => json.asObject().strictly((r) {
   final most = r.value('mostBytes');
@@ -502,20 +376,16 @@ SavesBodyToFile _decodeSaves(JsonValue json) => json.asObject().strictly((r) {
       ));
 });
 
-ReadsText _decodeReads(JsonValue json) => json.asObject().strictly((r) {
-  final most = r.value('mostChars');
-  return ReadsText.upTo(
-        most.asInteger(),
-        reader: _decodeRelease(r.value('reader')),
-      ) ??
+SendsBuiltFile _decodeSends(JsonValue json) => json.asObject().strictly((r) {
+  final most = r.value('mostBytes');
+  return SendsBuiltFile.upTo(most.asInteger()) ??
       (throw JsonFieldException.at(
         most.path,
-        const WantedPhrase('a whole number from 1 to 1000000'),
+        const WantedPhrase('a whole number from 1 to 16777216'),
       ));
 });
 
-/// A [ProposedRequest.fetchingToFile] read back: a GET keeping nothing,
-/// with no `readAs`.
+/// A [ProposedRequest.fetchingToFile] read back: a GET keeping nothing.
 ProposedRequest _fetchToFile(
   Origin origin,
   WebPath path,
@@ -523,17 +393,8 @@ ProposedRequest _fetchToFile(
   Method method,
   (BodyToKeep, JsonValue?) keep,
   JsonValue keepToJson,
-  JsonValue? readAsJson,
 ) {
   final (kept, keptJson) = keep;
-  if (readAsJson != null) {
-    throw JsonFieldException.at(
-      readAsJson.path,
-      const WantedPhrase(
-        'absent, since a request saved to a file keeps no text',
-      ),
-    );
-  }
   if (method != Method.get) {
     throw JsonFieldException.at(
       keepToJson.path,
@@ -553,36 +414,6 @@ ProposedRequest _fetchToFile(
     );
   }
   return ProposedRequest.fetchingToFile(origin, path: path, account: account);
-}
-
-/// A [ProposedRequest.readingText] read back: a GET keeping text.
-ProposedRequest _readingText(
-  Origin origin,
-  WebPath path,
-  Account? account,
-  Method method,
-  (BodyToKeep, JsonValue?) keep,
-  JsonValue readAsJson,
-) {
-  final (kept, keptJson) = keep;
-  if (method != Method.get) {
-    throw JsonFieldException.at(
-      readAsJson.path,
-      const WantedPhrase('absent, since only a GET reads a window'),
-    );
-  }
-  if (keptJson != null && kept != BodyToKeep.none) {
-    throw JsonFieldException.at(
-      keptJson.path,
-      const WantedPhrase('absent, since only the window is kept'),
-    );
-  }
-  return ProposedRequest.readingText(
-    origin,
-    path: path,
-    account: account,
-    window: decodeTextWindow(readAsJson),
-  );
 }
 
 // RedirectRule
@@ -843,40 +674,24 @@ enum _Outcome { successful, redirectNotFollowed, unsuccessful }
 
 Object? encodeWebResponse(WebResponse response) => {
   ...switch (response) {
-    SuccessfulResponse(
-      :final created,
-      :final body,
-      :final savedFile,
-      :final textCut,
-      :final builtBody,
-    ) =>
-      {
-        'outcome': _Outcome.successful.name,
-        'created': ?created?.value,
-        if (body is! NoBody) 'body': encodeResponseBody(body),
-        if (savedFile case final file?)
-          'savedFile': {
-            'sha256': file.sha256.hex,
-            'sizeInBytes': file.sizeInBytes,
-            'contentType': ?file.contentType?.value,
-          },
-        if (textCut case final cut?)
-          'textCut': {
-            'sha256': cut.sha256.hex,
-            'totalChars': cut.totalChars,
-            'start': cut.start,
-          },
-        if (builtBody case final built?) 'builtBody': _encodeBuilt(built),
-      },
-    RedirectNotFollowedResponse(:final notFollowed, :final builtBody) => {
+    SuccessfulResponse(:final created, :final body, :final savedFile) => {
+      'outcome': _Outcome.successful.name,
+      'created': ?created?.value,
+      if (body is! NoBody) 'body': encodeResponseBody(body),
+      if (savedFile case final file?)
+        'savedFile': {
+          'sha256': file.sha256.hex,
+          'sizeInBytes': file.sizeInBytes,
+          'contentType': ?file.contentType?.value,
+        },
+    },
+    RedirectNotFollowedResponse(:final notFollowed) => {
       'outcome': _Outcome.redirectNotFollowed.name,
       'notFollowed': encodeRedirectNotFollowed(notFollowed),
-      if (builtBody case final built?) 'builtBody': _encodeBuilt(built),
     },
-    UnsuccessfulResponse(:final refusedBecause, :final builtBody) => {
+    UnsuccessfulResponse(:final refusedBecause) => {
       'outcome': _Outcome.unsuccessful.name,
       'refusedBecause': ?refusedBecause,
-      if (builtBody case final built?) 'builtBody': _encodeBuilt(built),
     },
   },
   'status': response.status.code,
@@ -919,7 +734,6 @@ WebResponse decodeWebResponse(JsonValue json) => readOrRefuse(
         },
         decodeRedirectNotFollowed(r.value('notFollowed')),
         redirects: redirects,
-        builtBody: _builtOrNull(r),
       ),
       _Outcome.unsuccessful => UnsuccessfulResponse(
         switch (status) {
@@ -933,14 +747,13 @@ WebResponse decodeWebResponse(JsonValue json) => readOrRefuse(
         },
         refusedBecause: r.stringOrNull('refusedBecause'),
         redirects: redirects,
-        builtBody: _builtOrNull(r),
       ),
     };
   }),
 );
 
-/// A 2xx response's own fields: `created`, `body` and `builtBody`, or
-/// `savedFile` alone, or `textCut` with an optional text `body`.
+/// A 2xx response's own fields: `created` and `body`, or `savedFile`
+/// alone.
 SuccessfulResponse _successful(
   RecordingJsonReader r,
   SuccessfulStatus status,
@@ -970,29 +783,6 @@ SuccessfulResponse _successful(
   }
   final bodyJson = r.valueOrNull('body');
   final body = bodyJson == null ? const NoBody() : decodeResponseBody(bodyJson);
-  if (r.valueOrNull('textCut') case final cutJson?) {
-    final cut = _decodeCut(cutJson);
-    if (bodyJson == null) {
-      return SuccessfulResponse.cutFromBody(status, cut, redirects: redirects);
-    }
-    return switch (body) {
-      final TextBody text => SuccessfulResponse.cutFromBody(
-        status,
-        cut,
-        text: text,
-        redirects: redirects,
-      ),
-      BodyTooLargeToRecord() => SuccessfulResponse.cutTooLargeToRecord(
-        status,
-        cut,
-        redirects: redirects,
-      ),
-      NoBody() || BytesBody() || BodyNotKept() => throw JsonFieldException.at(
-        bodyJson.path,
-        const WantedPhrase('a text body, one too large to record, or absent'),
-      ),
-    };
-  }
   return SuccessfulResponse(
     status,
     created: r.parsedOrNull(
@@ -1002,48 +792,8 @@ SuccessfulResponse _successful(
     ),
     body: body,
     redirects: redirects,
-    builtBody: _builtOrNull(r),
   );
 }
-
-Map<String, Object?> _encodeBuilt(BuiltBody built) => {
-  'sha256': built.sha256.hex,
-  'sizeInBytes': built.sizeInBytes,
-  'builder': _encodeRelease(built.builder),
-};
-
-/// The [BuiltBody] [r] holds under `builtBody`, or null when it holds none.
-BuiltBody? _builtOrNull(RecordingJsonReader r) {
-  final json = r.valueOrNull('builtBody');
-  if (json == null) return null;
-  return json.asObject().strictly((b) {
-    final size = b.value('sizeInBytes');
-    return BuiltBody.of(
-          sha256: b.parsed('sha256', Sha256.parse, _sha256Wanted),
-          sizeInBytes: size.asInteger(),
-          builder: _decodeRelease(b.value('builder')),
-        ) ??
-        (throw JsonFieldException.at(
-          size.path,
-          const WantedPhrase('a whole number, 0 or more'),
-        ));
-  });
-}
-
-/// A [TextCut] read back: `start` is required, and from 0 to
-/// `totalChars`.
-TextCut _decodeCut(JsonValue json) => json.asObject().strictly((c) {
-  final start = c.value('start');
-  return TextCut.of(
-        sha256: c.parsed('sha256', Sha256.parse, _sha256Wanted),
-        totalChars: c.integer('totalChars'),
-        start: start.asInteger(),
-      ) ??
-      (throw JsonFieldException.at(
-        start.path,
-        const WantedPhrase('a whole number from 0 to totalChars'),
-      ));
-});
 
 const _sha256Wanted = WantedPhrase('a sha256 in lowercase hex');
 

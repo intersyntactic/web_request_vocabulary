@@ -1,5 +1,38 @@
 # Changelog
 
+## 0.14.0
+
+The web driver only makes web requests. A fetched body goes to a file, and
+a file a program built is sent as a body; reading a document and building
+one are programs that run on those files, outside this package. So
+everything 0.13.2 added for a driver to run a program goes, and a request
+body becomes a closed set.
+
+- `RequestBody` is sealed: `TextRequestBody`, text written into the
+  request, or `BuiltFile(sha256, contentType)`, a file a program built that
+  the driver sends byte for byte. Every driver must say what it does with
+  each. A built file is looked for among built files only, so a fetched
+  file can't be sent on.
+- `TextRequestBody.of(text, contentType)` returns null when the text holds
+  a lone surrogate or a noncharacter, so a body can always be written as
+  JSON. The old public `RequestBody(text, contentType)` constructor is gone.
+- `SendsBuiltFile.upTo(mostBytes)` (1 byte to 16 MiB) is a flight rule's
+  consent to send a built file, and `GrantedRequest.sendingBuiltFile` the
+  only grant for one, taking the rule's own `ResponseBodyRule` and only
+  `FollowsNoRedirect`. The grant carries it as `sendsBuiltFile`.
+  `GrantedRequest.under` refuses a `BuiltFile` body.
+  `encodeSendsBuiltFile`/`decodeSendsBuiltFile` hold it whole.
+- Removed: `ProgramRelease`, `RequestBody.builtFrom`, `BuildsBody`,
+  `GrantedRequest.sendingBuiltBody`, `BuiltBody` and every response's
+  `builtBody`; `TextWindow`, `ReadsText`, `TextCut`,
+  `ProposedRequest.readingText`, `WebFetch.readingText`,
+  `GrantedRequest.readingText`, `ProposedRequest.readAs`,
+  `SuccessfulResponse.cutFromBody` and `cutTooLargeToRecord`, with their
+  codecs and wire keys.
+- Kept: `ProposedRequest.fetchingToFile`, `FileByHash`, `SavesBodyToFile`,
+  `SavedFile`, `Sha256` and path templates.
+
+
 ## 0.13.2
 
 Adds a request whose body the driver builds with a named program, and

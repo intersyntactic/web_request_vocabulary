@@ -112,7 +112,7 @@ void main() {
       graph,
       method: ChangingMethod.post,
       path: WebPath.parse('/v1.0/me/messages')!,
-      body: RequestBody('{}', ContentType.parse('application/json')!),
+      body: TextRequestBody.of('{}', ContentType.parse('application/json')!),
       keep: BodyToKeep.none,
     );
 

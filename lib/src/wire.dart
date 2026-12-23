@@ -8,7 +8,7 @@ import 'built_bodies.dart';
 import 'json_fields_to_keep.dart';
 import 'refusal_boundary.dart';
 import 'web.dart';
-import 'word_text_and_saved_files.dart';
+import 'text_windows_and_saved_files.dart';
 
 // Every public decoder takes a [JsonValue] and reads it through
 // readOrRefuse, so a refusal is a JsonFieldException naming the field by
@@ -39,7 +39,7 @@ ContentType decodeContentType(JsonValue json) =>
 Object? encodeRequestBody(RequestBody body) => {
   'text': body.text,
   'contentType': encodeContentType(body.contentType),
-  if (body.builtBy case final builder?) 'builtBy': _encodeBuilder(builder),
+  if (body.builtBy case final builder?) 'builtBy': _encodeRelease(builder),
 };
 
 /// A request body read back. With `builtBy`, it is a
@@ -56,7 +56,7 @@ RequestBody decodeRequestBody(JsonValue json) => readOrRefuse(
     if (builtByJson == null) return RequestBody(text, contentType);
     return RequestBody.builtFrom(
           text,
-          builder: _decodeBuilder(builtByJson),
+          builder: _decodeRelease(builtByJson),
           contentType: contentType,
         ) ??
         (throw JsonFieldException.at(
@@ -66,19 +66,22 @@ RequestBody decodeRequestBody(JsonValue json) => readOrRefuse(
   }),
 );
 
-Map<String, Object?> _encodeBuilder(BodyBuilder builder) => {
+Map<String, Object?> _encodeRelease(ProgramRelease builder) => {
   'name': builder.name,
   'version': builder.version,
 };
 
-/// A [BodyBuilder] read back: `name` and `version`, and nothing else.
-BodyBuilder _decodeBuilder(JsonValue json) => json.asObject().strictly(
+/// A [ProgramRelease] read back: `name` and `version`, and nothing else.
+ProgramRelease _decodeRelease(JsonValue json) => json.asObject().strictly(
   (r) =>
-      BodyBuilder.parse(name: r.string('name'), version: r.string('version')) ??
+      ProgramRelease.parse(
+        name: r.string('name'),
+        version: r.string('version'),
+      ) ??
       (throw JsonFieldException.at(
         json.path,
         const WantedPhrase(
-          'a builder name of lowercase words and a version major.minor.patch',
+          'a program name of lowercase words and a version major.minor.patch',
         ),
       )),
 );
@@ -95,33 +98,29 @@ Map<String, Object?> _proposedMap(ProposedRequest request) => {
   if (request.body case final body?) 'body': encodeRequestBody(body),
   if (request.keep != BodyToKeep.none) 'keep': encodeBodyToKeep(request.keep),
   if (request.keepTo != null) 'keepTo': _KeepToName.fileByHash.name,
-  if (request.readAs case final window?) 'readAs': encodeWordTextWindow(window),
+  if (request.readAs case final window?) 'readAs': encodeTextWindow(window),
 };
 
 /// The `keepTo` marker of a [FileByHash] on the wire.
 enum _KeepToName { fileByHash }
 
-Object? encodeWordTextWindow(WordTextWindow window) => {
+Object? encodeTextWindow(TextWindow window) => {
   'offset': window.offset,
   'maxChars': window.maxChars,
-  'readerVersion': window.readerVersion.value,
+  'reader': _encodeRelease(window.reader),
   'cutFrom': ?window.cutFrom?.hex,
 };
 
 /// A window read back: `cutFrom` may be absent, and nothing else.
-WordTextWindow decodeWordTextWindow(JsonValue json) => readOrRefuse(
+TextWindow decodeTextWindow(JsonValue json) => readOrRefuse(
   json,
-  DecodedValueKind.wordTextWindow,
+  DecodedValueKind.textWindow,
   () => json.asObject().strictly(
     (r) =>
-        WordTextWindow.of(
+        TextWindow.of(
           offset: r.integer('offset'),
           maxChars: r.integer('maxChars'),
-          readerVersion: r.parsed(
-            'readerVersion',
-            DocxModuleVersion.parse,
-            _versionWanted,
-          ),
+          reader: _decodeRelease(r.value('reader')),
           cutFrom: r.parsedOrNull('cutFrom', Sha256.parse, _sha256Wanted),
         ) ??
         (throw JsonFieldException.at(
@@ -195,8 +194,7 @@ Object? encodeGrantedRequest(GrantedRequest request) => {
   'keeps': encodeResponseBodyRule(request.keeps),
   if (request.savesToFile case final saves?)
     'savesToFile': encodeSavesBodyToFile(saves),
-  if (request.readsWordText case final reads?)
-    'readsWordText': encodeReadsWordText(reads),
+  if (request.readsText case final reads?) 'readsText': encodeReadsText(reads),
   if (request.buildsBody case final builds?)
     'buildsBody': encodeBuildsBody(builds),
 };
@@ -206,7 +204,7 @@ Object? encodeGrantedRequest(GrantedRequest request) => {
 /// under a prefix, covers the request itself, and a required `keeps` rule,
 /// which keeps JSON fields only of a request that keeps text. A request
 /// with `keepTo` needs `savesToFile` and one with `readAs` needs
-/// `readsWordText`, each with the `wholeBody` rule; one whose body has
+/// `readsText`, each with the `wholeBody` rule; one whose body has
 /// `builtBy` needs `buildsBody`, with the `none` redirect rule. Each is
 /// refused on any other request.
 GrantedRequest decodeGrantedRequest(JsonValue json) => readOrRefuse(
@@ -219,7 +217,7 @@ GrantedRequest decodeGrantedRequest(JsonValue json) => readOrRefuse(
     final keeps = decodeResponseBodyRule(keepsJson);
     final proposed = _proposedFrom(r);
     final savesJson = r.valueOrNull('savesToFile');
-    final readsJson = r.valueOrNull('readsWordText');
+    final readsJson = r.valueOrNull('readsText');
     final buildsJson = r.valueOrNull('buildsBody');
     if (buildsJson != null) {
       return _sendingBuiltBody(
@@ -259,7 +257,7 @@ GrantedRequest decodeGrantedRequest(JsonValue json) => readOrRefuse(
             ) ??
             _refusedGrant(saves, redirectsJson, proposed.keepTo == null),
       (_, final reads?) =>
-        GrantedRequest.readingWordText(
+        GrantedRequest.readingText(
               proposed,
               redirects,
               reads: _decodeReads(reads),
@@ -273,7 +271,7 @@ GrantedRequest decodeGrantedRequest(JsonValue json) => readOrRefuse(
                   'a grant with savesToFile, for a request with keepTo',
                 )
               : const WantedPhrase(
-                  'a grant with readsWordText, for a request with readAs',
+                  'a grant with readsText, for a request with readAs',
                 ),
         ),
       (null, null) => GrantedRequest.under(proposed, redirects, keeps: keeps),
@@ -333,7 +331,7 @@ ProposedRequest _proposedFrom(
       );
     }
     if (readAsJson != null) {
-      return _readingWordText(origin, path, account, method, (
+      return _readingText(origin, path, account, method, (
         keep,
         keepJson,
       ), readAsJson);
@@ -435,7 +433,7 @@ bool _readsFits(ProposedRequest proposed, JsonValue reads) =>
       null => false,
     };
 
-// SavesBodyToFile and ReadsWordText
+// SavesBodyToFile and ReadsText
 
 Object? encodeSavesBodyToFile(SavesBodyToFile saves) => {
   'mostBytes': saves.mostBytes,
@@ -449,21 +447,18 @@ SavesBodyToFile decodeSavesBodyToFile(JsonValue json) => readOrRefuse(
   () => _decodeSaves(json),
 );
 
-Object? encodeReadsWordText(ReadsWordText reads) => {
+Object? encodeReadsText(ReadsText reads) => {
   'mostChars': reads.mostChars,
-  'readerVersion': reads.readerVersion.value,
+  'reader': _encodeRelease(reads.reader),
 };
 
-/// A rule's consent to keep Word text, read back: `mostChars`, 1 to
-/// 1,000,000, and `readerVersion`, and nothing else.
-ReadsWordText decodeReadsWordText(JsonValue json) => readOrRefuse(
-  json,
-  DecodedValueKind.readsWordText,
-  () => _decodeReads(json),
-);
+/// A rule's consent to keep a window of text, read back: `mostChars`, 1 to
+/// 1,000,000, and `reader`, and nothing else.
+ReadsText decodeReadsText(JsonValue json) =>
+    readOrRefuse(json, DecodedValueKind.readsText, () => _decodeReads(json));
 
 Object? encodeBuildsBody(BuildsBody builds) => {
-  'builder': _encodeBuilder(builds.builder),
+  'builder': _encodeRelease(builds.builder),
   'sends': encodeContentType(builds.sends),
   'method': encodeMethod(builds.method.method),
   'mostSourceBytes': builds.mostSourceBytes,
@@ -476,7 +471,7 @@ BuildsBody decodeBuildsBody(JsonValue json) =>
     readOrRefuse(json, DecodedValueKind.buildsBody, () => _decodeBuilds(json));
 
 BuildsBody _decodeBuilds(JsonValue json) => json.asObject().strictly((r) {
-  final builder = _decodeBuilder(r.value('builder'));
+  final builder = _decodeRelease(r.value('builder'));
   final sends = decodeContentType(r.value('sends'));
   final methodJson = r.value('method');
   final method =
@@ -507,15 +502,11 @@ SavesBodyToFile _decodeSaves(JsonValue json) => json.asObject().strictly((r) {
       ));
 });
 
-ReadsWordText _decodeReads(JsonValue json) => json.asObject().strictly((r) {
+ReadsText _decodeReads(JsonValue json) => json.asObject().strictly((r) {
   final most = r.value('mostChars');
-  return ReadsWordText.upTo(
+  return ReadsText.upTo(
         most.asInteger(),
-        readerVersion: r.parsed(
-          'readerVersion',
-          DocxModuleVersion.parse,
-          _versionWanted,
-        ),
+        reader: _decodeRelease(r.value('reader')),
       ) ??
       (throw JsonFieldException.at(
         most.path,
@@ -564,8 +555,8 @@ ProposedRequest _fetchToFile(
   return ProposedRequest.fetchingToFile(origin, path: path, account: account);
 }
 
-/// A [ProposedRequest.readingWordText] read back: a GET keeping text.
-ProposedRequest _readingWordText(
+/// A [ProposedRequest.readingText] read back: a GET keeping text.
+ProposedRequest _readingText(
   Origin origin,
   WebPath path,
   Account? account,
@@ -577,7 +568,7 @@ ProposedRequest _readingWordText(
   if (method != Method.get) {
     throw JsonFieldException.at(
       readAsJson.path,
-      const WantedPhrase('absent, since only a GET reads a document'),
+      const WantedPhrase('absent, since only a GET reads a window'),
     );
   }
   if (keptJson != null && kept != BodyToKeep.none) {
@@ -586,11 +577,11 @@ ProposedRequest _readingWordText(
       const WantedPhrase('absent, since only the window is kept'),
     );
   }
-  return ProposedRequest.readingWordText(
+  return ProposedRequest.readingText(
     origin,
     path: path,
     account: account,
-    window: decodeWordTextWindow(readAsJson),
+    window: decodeTextWindow(readAsJson),
   );
 }
 
@@ -856,7 +847,7 @@ Object? encodeWebResponse(WebResponse response) => {
       :final created,
       :final body,
       :final savedFile,
-      :final wordTextCut,
+      :final textCut,
       :final builtBody,
     ) =>
       {
@@ -869,8 +860,8 @@ Object? encodeWebResponse(WebResponse response) => {
             'sizeInBytes': file.sizeInBytes,
             'contentType': ?file.contentType?.value,
           },
-        if (wordTextCut case final cut?)
-          'wordTextCut': {
+        if (textCut case final cut?)
+          'textCut': {
             'sha256': cut.sha256.hex,
             'totalChars': cut.totalChars,
             'start': cut.start,
@@ -949,7 +940,7 @@ WebResponse decodeWebResponse(JsonValue json) => readOrRefuse(
 );
 
 /// A 2xx response's own fields: `created`, `body` and `builtBody`, or
-/// `savedFile` alone, or `wordTextCut` with an optional text `body`.
+/// `savedFile` alone, or `textCut` with an optional text `body`.
 SuccessfulResponse _successful(
   RecordingJsonReader r,
   SuccessfulStatus status,
@@ -979,17 +970,13 @@ SuccessfulResponse _successful(
   }
   final bodyJson = r.valueOrNull('body');
   final body = bodyJson == null ? const NoBody() : decodeResponseBody(bodyJson);
-  if (r.valueOrNull('wordTextCut') case final cutJson?) {
+  if (r.valueOrNull('textCut') case final cutJson?) {
     final cut = _decodeCut(cutJson);
     if (bodyJson == null) {
-      return SuccessfulResponse.cutFromWordDocument(
-        status,
-        cut,
-        redirects: redirects,
-      );
+      return SuccessfulResponse.cutFromBody(status, cut, redirects: redirects);
     }
     return switch (body) {
-      final TextBody text => SuccessfulResponse.cutFromWordDocument(
+      final TextBody text => SuccessfulResponse.cutFromBody(
         status,
         cut,
         text: text,
@@ -1022,7 +1009,7 @@ SuccessfulResponse _successful(
 Map<String, Object?> _encodeBuilt(BuiltBody built) => {
   'sha256': built.sha256.hex,
   'sizeInBytes': built.sizeInBytes,
-  'builder': _encodeBuilder(built.builder),
+  'builder': _encodeRelease(built.builder),
 };
 
 /// The [BuiltBody] [r] holds under `builtBody`, or null when it holds none.
@@ -1034,7 +1021,7 @@ BuiltBody? _builtOrNull(RecordingJsonReader r) {
     return BuiltBody.of(
           sha256: b.parsed('sha256', Sha256.parse, _sha256Wanted),
           sizeInBytes: size.asInteger(),
-          builder: _decodeBuilder(b.value('builder')),
+          builder: _decodeRelease(b.value('builder')),
         ) ??
         (throw JsonFieldException.at(
           size.path,
@@ -1043,11 +1030,11 @@ BuiltBody? _builtOrNull(RecordingJsonReader r) {
   });
 }
 
-/// A [WordTextCut] read back: `start` is required, and from 0 to
+/// A [TextCut] read back: `start` is required, and from 0 to
 /// `totalChars`.
-WordTextCut _decodeCut(JsonValue json) => json.asObject().strictly((c) {
+TextCut _decodeCut(JsonValue json) => json.asObject().strictly((c) {
   final start = c.value('start');
-  return WordTextCut.of(
+  return TextCut.of(
         sha256: c.parsed('sha256', Sha256.parse, _sha256Wanted),
         totalChars: c.integer('totalChars'),
         start: start.asInteger(),
@@ -1059,7 +1046,6 @@ WordTextCut _decodeCut(JsonValue json) => json.asObject().strictly((c) {
 });
 
 const _sha256Wanted = WantedPhrase('a sha256 in lowercase hex');
-const _versionWanted = WantedPhrase('a version, major.minor.patch');
 
 // RedirectNotFollowed
 

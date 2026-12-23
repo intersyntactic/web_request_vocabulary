@@ -1,3 +1,4 @@
+import 'built_bodies.dart';
 import 'web.dart';
 
 /// A sha256 digest written as 64 lowercase hexadecimal characters.
@@ -21,33 +22,6 @@ final class Sha256 {
 
   @override
   String toString() => hex;
-}
-
-/// A release of is_docx_module, `major.minor.patch`, naming the reader that
-/// cuts a [WordTextWindow].
-final class DocxModuleVersion {
-  const DocxModuleVersion._(this.value);
-
-  /// [raw] as a version, or null unless it is three whole numbers joined by
-  /// dots, none with a leading zero.
-  static DocxModuleVersion? parse(String raw) =>
-      _version.hasMatch(raw) ? DocxModuleVersion._(raw) : null;
-
-  static final _version = RegExp(
-    r'^(0|[1-9][0-9]{0,8})\.(0|[1-9][0-9]{0,8})\.(0|[1-9][0-9]{0,8})$',
-  );
-
-  final String value;
-
-  @override
-  bool operator ==(Object other) =>
-      other is DocxModuleVersion && other.value == value;
-
-  @override
-  int get hashCode => value.hashCode;
-
-  @override
-  String toString() => value;
 }
 
 // Saving a fetched body to a file
@@ -112,93 +86,86 @@ final class SavedFile {
   final ContentType? contentType;
 }
 
-// Reading a Word document's text
+// Reading a window of a body's text
 
-/// Which text of a fetched Word document to keep: up to [maxChars]
-/// characters from [offset], cut by the reader of [readerVersion]. With
-/// [cutFrom], the sha256 an earlier window reported, no text is kept when
-/// the document fetched now is a different one.
-final class WordTextWindow {
-  const WordTextWindow._(
-    this.offset,
-    this.maxChars,
-    this.readerVersion,
-    this.cutFrom,
-  );
+/// Which text of a fetched body to keep: up to [maxChars] characters from
+/// [offset], read by [reader] alone. With [cutFrom], the sha256 an earlier
+/// window reported, no text is kept when the body fetched now is a
+/// different one.
+final class TextWindow {
+  const TextWindow._(this.offset, this.maxChars, this.reader, this.cutFrom);
 
   /// The window, or null when [offset] is negative or [maxChars] is below 1.
-  static WordTextWindow? of({
+  static TextWindow? of({
     required int offset,
     required int maxChars,
-    required DocxModuleVersion readerVersion,
+    required ProgramRelease reader,
     Sha256? cutFrom,
   }) => offset >= 0 && maxChars >= 1
-      ? WordTextWindow._(offset, maxChars, readerVersion, cutFrom)
+      ? TextWindow._(offset, maxChars, reader, cutFrom)
       : null;
 
   final int offset;
   final int maxChars;
-  final DocxModuleVersion readerVersion;
+  final ProgramRelease reader;
   final Sha256? cutFrom;
 }
 
-/// A flight rule's consent to keep a window of a fetched Word document's
-/// text, of at most [mostChars], cut by the reader of [readerVersion] alone:
-/// what [GrantedRequest.readingWordText] needs, and what the grant carries
-/// to the driver.
-final class ReadsWordText {
-  const ReadsWordText._(this.mostChars, this.readerVersion);
+/// A flight rule's consent to keep a window of a fetched body's text, of
+/// at most [mostChars], read by [reader] alone: what
+/// [GrantedRequest.readingText] needs, and what the grant carries to the
+/// driver.
+final class ReadsText {
+  const ReadsText._(this.mostChars, this.reader);
 
   /// The most characters any rule may let one window keep.
   static const largestCap = 1000000;
 
-  /// Consent to keep windows of up to [mostChars], cut by [readerVersion],
-  /// or null unless [mostChars] is 1 to [largestCap].
-  static ReadsWordText? upTo(
-    int mostChars, {
-    required DocxModuleVersion readerVersion,
-  }) => mostChars >= 1 && mostChars <= largestCap
-      ? ReadsWordText._(mostChars, readerVersion)
+  /// Consent to keep windows of up to [mostChars], read by [reader], or null
+  /// unless [mostChars] is 1 to [largestCap].
+  static ReadsText? upTo(int mostChars, {required ProgramRelease reader}) =>
+      mostChars >= 1 && mostChars <= largestCap
+      ? ReadsText._(mostChars, reader)
       : null;
 
   final int mostChars;
-  final DocxModuleVersion readerVersion;
+  final ProgramRelease reader;
 
-  /// Whether [window] is one this consent covers: no wider, and cut by the
+  /// Whether [window] is one this consent covers: no wider, and read by the
   /// same reader.
-  bool covers(WordTextWindow window) =>
-      window.maxChars <= mostChars && window.readerVersion == readerVersion;
+  bool covers(TextWindow window) =>
+      window.maxChars <= mostChars && window.reader == reader;
 
   @override
   bool operator ==(Object other) =>
-      other is ReadsWordText &&
+      other is ReadsText &&
       other.mostChars == mostChars &&
-      other.readerVersion == readerVersion;
+      other.reader == reader;
 
   @override
-  int get hashCode => Object.hash(mostChars, readerVersion);
+  int get hashCode => Object.hash(mostChars, reader);
 }
 
 /// What a window was cut from: the fetched bytes' [sha256] and how many
-/// characters of text the whole document holds, [totalChars]; and where
+/// characters of text the whole body holds, [totalChars]; and where
 /// the window really starts, [start], which the reader may put one past the
 /// requested offset rather than split an escape from what it escapes.
-final class WordTextCut {
-  const WordTextCut._(this.sha256, this.totalChars, this.start);
+final class TextCut {
+  const TextCut._(this.sha256, this.totalChars, this.start);
 
   /// The cut, or null unless 0 <= [start] <= [totalChars].
-  static WordTextCut? of({
+  static TextCut? of({
     required Sha256 sha256,
     required int totalChars,
     required int start,
   }) => start >= 0 && start <= totalChars
-      ? WordTextCut._(sha256, totalChars, start)
+      ? TextCut._(sha256, totalChars, start)
       : null;
 
   final Sha256 sha256;
   final int totalChars;
 
-  /// The position of the window's first character in the document's text:
+  /// The position of the window's first character in the body's text:
   /// the next window starts at [start] plus the kept text's length.
   final int start;
 }

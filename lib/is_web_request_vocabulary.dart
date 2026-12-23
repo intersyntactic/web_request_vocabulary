@@ -23,4 +23,4 @@ export 'src/tool_web_requests.dart';
 export 'src/web.dart';
 export 'src/wire.dart'
     hide decodePathOrFilledTemplate, decodeToolProposedRequest;
-export 'src/word_text_and_saved_files.dart';
+export 'src/text_windows_and_saved_files.dart';

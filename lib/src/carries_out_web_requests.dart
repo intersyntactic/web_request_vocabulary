@@ -2,7 +2,7 @@ import 'package:is_outcome_vocabulary/is_outcome_vocabulary.dart';
 
 import 'built_bodies.dart';
 import 'web.dart';
-import 'word_text_and_saved_files.dart';
+import 'text_windows_and_saved_files.dart';
 
 /// Reaches the world: carries out granted requests. Holds each account's
 /// secret and applies it, so the airlock decides a [ProposedRequest]
@@ -46,18 +46,18 @@ import 'word_text_and_saved_files.dart';
 /// room for, is [StoppedPartway]. It saves a file under that grant alone,
 /// never because [ProposedRequest.keepTo] asks.
 ///
-/// Under [GrantedRequest.readsWordText], in place of what
+/// Under [GrantedRequest.readsText], in place of what
 /// [ProposedRequest.keep] asks, it hands the 2xx body to the reader
-/// [ReadsWordText.readerVersion] names, and answers with
-/// [SuccessfulResponse.cutFromWordDocument]: the body's sha256, the
-/// document's length in characters, where the window starts, and at most
-/// [WordTextWindow.maxChars] characters from there, refusing a longer answer
-/// from the reader. [WordTextCut.start] is the reader's, and the driver
-/// checks it is [WordTextWindow.offset] or one past it, or the length when
-/// the offset is past the end. When [WordTextWindow.cutFrom] names a different sha256 it
+/// [ReadsText.reader] names, and answers with
+/// [SuccessfulResponse.cutFromBody]: the body's sha256, the
+/// text's length in characters, where the window starts, and at most
+/// [TextWindow.maxChars] characters from there, refusing a longer answer
+/// from the reader. [TextCut.start] is the reader's, and the driver
+/// checks it is [TextWindow.offset] or one past it, or the length when
+/// the offset is past the end. When [TextWindow.cutFrom] names a different sha256 it
 /// keeps no text, and a window too large to record is
 /// [SuccessfulResponse.cutTooLargeToRecord]. A reader that refuses, fails
-/// or isn't there is [StoppedPartway]. It reads a document under that grant
+/// or isn't there is [StoppedPartway]. It reads a body's text under that grant
 /// alone.
 ///
 /// Under [GrantedRequest.buildsBody], it builds the body's text with the

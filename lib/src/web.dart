@@ -7,7 +7,7 @@ import 'package:is_web_address_vocabulary/is_web_address_vocabulary.dart';
 
 import 'built_bodies.dart';
 import 'json_fields_to_keep.dart';
-import 'word_text_and_saved_files.dart';
+import 'text_windows_and_saved_files.dart';
 
 part 'json_fields.dart';
 
@@ -96,7 +96,7 @@ final class RequestBody {
   /// in UTF-8. Only [GrantedRequest.sendingBuiltBody] grants it.
   static RequestBody? builtFrom(
     String source, {
-    required BodyBuilder builder,
+    required ProgramRelease builder,
     required ContentType contentType,
   }) => utf8.encode(source).length <= BuildsBody.largestSource
       ? RequestBody._(source, contentType, builder)
@@ -110,7 +110,7 @@ final class RequestBody {
   /// The builder that turns [text] into what is sent, set only by
   /// [RequestBody.builtFrom]. A driver that sends a body with one never
   /// sends [text] itself.
-  final BodyBuilder? builtBy;
+  final ProgramRelease? builtBy;
 }
 
 /// What of a 2xx response's body a [ProposedRequest] asks to keep. Every
@@ -127,7 +127,7 @@ enum BodyToKeep { none, text, bytes }
 /// header: [body] carries the only one, its content type. Made by
 /// [ProposedRequest.get], which takes no body, or [ProposedRequest.change],
 /// so a GET with a body can't be built; or by
-/// [ProposedRequest.fetchingToFile] or [ProposedRequest.readingWordText],
+/// [ProposedRequest.fetchingToFile] or [ProposedRequest.readingText],
 /// the only ways to set [keepTo] or [readAs].
 final class ProposedRequest {
   const ProposedRequest._(
@@ -166,12 +166,12 @@ final class ProposedRequest {
          keepTo: const FileByHash(),
        );
 
-  /// A GET to [origin] for a Word document, keeping only [window] of its
+  /// A GET to [origin] keeping only [window] of the body's
   /// text. [keep] is [BodyToKeep.none], so a reader that doesn't know
   /// [readAs] keeps nothing, whatever the site sends.
-  const ProposedRequest.readingWordText(
+  const ProposedRequest.readingText(
     Origin origin, {
-    required WordTextWindow window,
+    required TextWindow window,
     WebPath path = WebPath.root,
     Account? account,
   }) : this._(
@@ -212,10 +212,10 @@ final class ProposedRequest {
   /// grants it.
   final FileByHash? keepTo;
 
-  /// Which of a Word document's text is kept, set only by
-  /// [ProposedRequest.readingWordText]. Only [GrantedRequest.readingWordText]
+  /// Which of the body's text is kept, set only by
+  /// [ProposedRequest.readingText]. Only [GrantedRequest.readingText]
   /// grants it.
-  final WordTextWindow? readAs;
+  final TextWindow? readAs;
 }
 
 /// Which redirects a [GrantedRequest] may follow, carried whole from the
@@ -634,14 +634,14 @@ enum WhyHopRefused {
 /// keeping what [keeps] lets through of its body: what a
 /// [CarriesOutWebRequests] is given. Made only by [GrantedRequest.under],
 /// or by the grant made for one kind of request: [savingToFile],
-/// [readingWordText] or [sendingBuiltBody].
+/// [readingText] or [sendingBuiltBody].
 final class GrantedRequest {
   const GrantedRequest._(
     this.proposed,
     this.redirects,
     this.keeps, {
     this.savesToFile,
-    this.readsWordText,
+    this.readsText,
     this.buildsBody,
   });
 
@@ -655,7 +655,7 @@ final class GrantedRequest {
   /// [keeps] doesn't [ResponseBodyRule.pairsWith] what [proposed] keeps.
   /// Null, too, for a proposal with a [ProposedRequest.keepTo], a
   /// [ProposedRequest.readAs] or a body with a [RequestBody.builtBy], which
-  /// only [savingToFile], [readingWordText] and [sendingBuiltBody] grant:
+  /// only [savingToFile], [readingText] and [sendingBuiltBody] grant:
   /// code that knows nothing of them refuses them.
   static GrantedRequest? under(
     ProposedRequest proposed,
@@ -688,16 +688,16 @@ final class GrantedRequest {
     );
   }
 
-  /// [proposed], a [ProposedRequest.readingWordText], granted to keep its
+  /// [proposed], a [ProposedRequest.readingText], granted to keep its
   /// window of text, keeping [KeepsWholeBody]; null when [proposed] has no
-  /// [ProposedRequest.readAs], when [reads] doesn't [ReadsWordText.covers]
+  /// [ProposedRequest.readAs], when [reads] doesn't [ReadsText.covers]
   /// its window, or under() would refuse [redirects]. The caller must already have checked that
-  /// the flight rule covering [proposed] consents to reading Word text, and
+  /// the flight rule covering [proposed] consents to reading text, and
   /// taken [reads] from that rule.
-  static GrantedRequest? readingWordText(
+  static GrantedRequest? readingText(
     ProposedRequest proposed,
     RedirectRule redirects, {
-    required ReadsWordText reads,
+    required ReadsText reads,
   }) {
     final window = proposed.readAs;
     if (window == null || !reads.covers(window)) return null;
@@ -705,7 +705,7 @@ final class GrantedRequest {
       proposed,
       redirects,
       const KeepsWholeBody(),
-      readsWordText: reads,
+      readsText: reads,
     );
   }
 
@@ -744,7 +744,7 @@ final class GrantedRequest {
     RedirectRule redirects,
     ResponseBodyRule keeps, {
     SavesBodyToFile? savesToFile,
-    ReadsWordText? readsWordText,
+    ReadsText? readsText,
     BuildsBody? buildsBody,
   }) {
     return switch (redirects) {
@@ -761,7 +761,7 @@ final class GrantedRequest {
         redirects,
         keeps,
         savesToFile: savesToFile,
-        readsWordText: readsWordText,
+        readsText: readsText,
         buildsBody: buildsBody,
       ),
     };
@@ -779,9 +779,9 @@ final class GrantedRequest {
   /// over its [SavesBodyToFile.mostBytes] is `StoppedPartway`.
   final SavesBodyToFile? savesToFile;
 
-  /// The rule's consent to keep a window of a Word document's text, set
-  /// only by [readingWordText]. The driver cuts one only under it.
-  final ReadsWordText? readsWordText;
+  /// The rule's consent to keep a window of the body's text, set
+  /// only by [readingText]. The driver cuts one only under it.
+  final ReadsText? readsText;
 
   /// The rule's consent to build the body with a named builder and send it,
   /// set only by [sendingBuiltBody]. The driver builds and sends one only
@@ -942,37 +942,31 @@ final class SuccessfulResponse extends WebResponse {
     List<Origin> redirects = const [],
   }) : this._(status, null, const NoBody(), redirects, savedFile: savedFile);
 
-  /// The answer to a [GrantedRequest.readingWordText]: [text] is the
-  /// window [cut] from the document. Null when the window's
-  /// [WordTextWindow.cutFrom] names a different document than [cut]'s, so
-  /// [body] is [NoBody] and the new sha256 says the document changed. A
+  /// The answer to a [GrantedRequest.readingText]: [text] is the
+  /// window [cut] from the body. Null when the window's
+  /// [TextWindow.cutFrom] names a different body than [cut]'s, so
+  /// [body] is [NoBody] and the new sha256 says the body changed. A
   /// window too large to record is [SuccessfulResponse.cutTooLargeToRecord].
-  SuccessfulResponse.cutFromWordDocument(
+  SuccessfulResponse.cutFromBody(
     SuccessfulStatus status,
-    WordTextCut cut, {
+    TextCut cut, {
     TextBody? text,
     List<Origin> redirects = const [],
-  }) : this._(
-         status,
-         null,
-         text ?? const NoBody(),
-         redirects,
-         wordTextCut: cut,
-       );
+  }) : this._(status, null, text ?? const NoBody(), redirects, textCut: cut);
 
-  /// The answer to a [GrantedRequest.readingWordText] whose window was cut
+  /// The answer to a [GrantedRequest.readingText] whose window was cut
   /// but is too large for the logbook to record: [body] is
   /// [BodyTooLargeToRecord], and [cut] still says what it came from.
   SuccessfulResponse.cutTooLargeToRecord(
     SuccessfulStatus status,
-    WordTextCut cut, {
+    TextCut cut, {
     List<Origin> redirects = const [],
   }) : this._(
          status,
          null,
          const BodyTooLargeToRecord(),
          redirects,
-         wordTextCut: cut,
+         textCut: cut,
        );
 
   SuccessfulResponse._(
@@ -981,7 +975,7 @@ final class SuccessfulResponse extends WebResponse {
     this.body,
     List<Origin> redirects, {
     this.savedFile,
-    this.wordTextCut,
+    this.textCut,
     this.builtBody,
   }) : super(redirects);
 
@@ -994,8 +988,8 @@ final class SuccessfulResponse extends WebResponse {
   final SavedFile? savedFile;
 
   /// What a window of text was cut from, for a
-  /// [GrantedRequest.readingWordText].
-  final WordTextCut? wordTextCut;
+  /// [GrantedRequest.readingText].
+  final TextCut? textCut;
 
   /// The body the driver built and sent, for a
   /// [GrantedRequest.sendingBuiltBody].

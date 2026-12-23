@@ -2,16 +2,32 @@
 
 ## 0.13.2
 
-Adds a request whose body the driver builds with a named builder, which
-only a grant made for it can grant, with every choice about it held by the
-flight rule. Nothing existing changes but `WordTextCut`, no enum or sealed
-type a caller switches on gains a case, and a message that uses none of it
-is written exactly as 0.13.1 wrote it. A 0.13.1 reader refuses the new
-keys, so the programs that use them deploy together.
+Adds a request whose body the driver builds with a named program, and
+renames 0.13.1's Word text read to a read by a named program, so nothing in
+this package is about one document format: which program runs, and every
+other choice, is the flight rule's. No enum or sealed type a caller
+switches on gains a case. A 0.13.1 reader refuses the new keys, so the
+programs that use them deploy together.
 
-- `BodyBuilder`: a builder's name (dotted lowercase words, such as
-  `is_docx_module.markdown_to_docx`) and the release that builds,
-  `major.minor.patch`. Two releases are two builders.
+**This renames 0.13.1's published read API in a patch release.** 0.13.1
+shipped on 22 Dec, and the only published package that uses its read
+names is is_flight_rules 0.32.1, which is replaced by 0.32.2 on this
+release and retracted. Nothing deployed reads or writes a window yet.
+Moving to 0.14.0 instead would need new releases of the four packages
+that pin ^0.13.0.
+
+- `ProgramRelease`: a program's name (dotted lowercase words, such as
+  `is_docx_module.markdown_to_docx`) and the release that runs,
+  `major.minor.patch`. Two releases are two programs. It names both a body
+  builder and a text reader, and replaces `DocxModuleVersion`.
+- The read is renamed: `WordTextWindow` to `TextWindow`, whose
+  `readerVersion` becomes `reader`, a `ProgramRelease`; `ReadsWordText` to
+  `ReadsText`; `WordTextCut` to `TextCut`; `readingWordText` to
+  `readingText` on `ProposedRequest`, `WebFetch` and `GrantedRequest`;
+  `SuccessfulResponse.cutFromWordDocument` to `cutFromBody`; the grant's
+  `readsWordText` to `readsText`, and their codecs to match. On the wire,
+  `readsWordText` becomes `readsText`, `wordTextCut` becomes `textCut`, and
+  `readerVersion` becomes `reader: {name, version}`.
 - `RequestBody.builtFrom(source, builder:, contentType:)` is a body the
   driver builds from its text with that builder and sends as that type; the
   text itself is never sent. It holds at most `BuildsBody.largestSource`
@@ -29,12 +45,10 @@ keys, so the programs that use them deploy together.
   and builder) naming the bytes sent: a 409 or a 3xx still came after they
   went. A builder version a rule names must build the same bytes from the
   same text, so a request that stopped partway still names what it sent.
-- `WordTextCut` gains a required `start`: where the window really begins,
+- `TextCut` gains a required `start`: where the window really begins,
   which the reader may put one past the requested offset rather than split
-  an escape from what it escapes. `WordTextCut.of` takes it and returns
-  null unless 0 <= start <= totalChars, and the wire requires it. This
-  changes 0.13.1's API and wire in a patch, since nothing deployed writes or
-  reads a cut yet.
+  an escape from what it escapes. `TextCut.of` takes it and returns
+  null unless 0 <= start <= totalChars, and the wire requires it.
 - `ChangingRequests.fromJson` reads `path` as `{"template": …, "fills":
   {…}}` too, as `WebFetch.fromJson` does. A logged proposal still holds only
   the path it resolves to.

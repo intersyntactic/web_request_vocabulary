@@ -1,19 +1,22 @@
 import 'web.dart';
-import 'word_text_and_saved_files.dart';
+import 'text_windows_and_saved_files.dart';
 
-/// A program that turns a [RequestBody]'s text into the bytes a driver
-/// sends: its [name], such as `is_docx_module.markdown_to_docx`, and the
-/// release [version] that builds them. A flight rule names the builder it
-/// consents to; the driver runs exactly that one.
-final class BodyBuilder {
-  const BodyBuilder._(this.name, this.version);
+/// A release of a named program that a driver runs on a body: a builder
+/// that turns a [RequestBody]'s text into the bytes sent, or a reader that
+/// cuts a [TextWindow] from a fetched body. Its [name], such as
+/// `is_docx_module.markdown_to_docx`, and the [version] that runs. A flight
+/// rule names the release it consents to; the driver runs exactly that one.
+final class ProgramRelease {
+  const ProgramRelease._(this.name, this.version);
 
   /// The builder, or null unless [name] is lowercase words of letters,
   /// digits and `_`, each starting with a letter, joined by `.`, and
   /// [version] is `major.minor.patch` with no leading zero.
-  static BodyBuilder? parse({required String name, required String version}) =>
-      _name.hasMatch(name) && _version.hasMatch(version)
-      ? BodyBuilder._(name, version)
+  static ProgramRelease? parse({
+    required String name,
+    required String version,
+  }) => _name.hasMatch(name) && _version.hasMatch(version)
+      ? ProgramRelease._(name, version)
       : null;
 
   static final _name = RegExp(
@@ -28,7 +31,7 @@ final class BodyBuilder {
 
   @override
   bool operator ==(Object other) =>
-      other is BodyBuilder && other.name == name && other.version == version;
+      other is ProgramRelease && other.name == name && other.version == version;
 
   @override
   int get hashCode => Object.hash(name, version);
@@ -54,7 +57,7 @@ final class BuildsBody {
 
   /// The consent, or null unless [mostSourceBytes] is 1 to [largestSource].
   static BuildsBody? of({
-    required BodyBuilder builder,
+    required ProgramRelease builder,
     required ContentType sends,
     required ChangingMethod method,
     required int mostSourceBytes,
@@ -62,7 +65,7 @@ final class BuildsBody {
       ? BuildsBody._(builder, sends, method, mostSourceBytes)
       : null;
 
-  final BodyBuilder builder;
+  final ProgramRelease builder;
   final ContentType sends;
   final ChangingMethod method;
   final int mostSourceBytes;
@@ -88,10 +91,10 @@ final class BuiltBody {
   static BuiltBody? of({
     required Sha256 sha256,
     required int sizeInBytes,
-    required BodyBuilder builder,
+    required ProgramRelease builder,
   }) => sizeInBytes >= 0 ? BuiltBody._(sha256, sizeInBytes, builder) : null;
 
   final Sha256 sha256;
   final int sizeInBytes;
-  final BodyBuilder builder;
+  final ProgramRelease builder;
 }

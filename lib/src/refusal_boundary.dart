@@ -21,9 +21,9 @@ enum DecodedValueKind {
   creationReadingRule(WantedPhrase('a creation reading rule')),
   changingRequests(WantedPhrase('requests that change something')),
   webFetch(WantedPhrase('a web fetch')),
-  wordTextWindow(WantedPhrase('a Word text window')),
+  textWindow(WantedPhrase('a text window')),
   savesBodyToFile(WantedPhrase('consent to save a body to a file')),
-  readsWordText(WantedPhrase('consent to keep Word text')),
+  readsText(WantedPhrase('consent to keep a window of text')),
   buildsBody(WantedPhrase('consent to send a built body')),
   pathOrTemplate(WantedPhrase('a path, or a template and its fills'));
 

@@ -5,7 +5,7 @@ import 'package:is_web_address_vocabulary/is_web_address_vocabulary.dart';
 import 'refusal_boundary.dart';
 import 'web.dart';
 import 'wire.dart';
-import 'word_text_and_saved_files.dart';
+import 'text_windows_and_saved_files.dart';
 
 /// Requests a tool asks to send that change something: at least one, and
 /// none a GET, since a GET is a [WebFetch].
@@ -64,11 +64,11 @@ final class WebFetch {
     Account? account,
   }) : this._(origin, keep, path, account, null);
 
-  /// A fetch of a Word document keeping only [window] of its text, as
-  /// [ProposedRequest.readingWordText]. [keep] is [BodyToKeep.none].
-  const WebFetch.readingWordText(
+  /// A fetch keeping only [window] of the body's text, as
+  /// [ProposedRequest.readingText]. [keep] is [BodyToKeep.none].
+  const WebFetch.readingText(
     Origin origin, {
-    required WordTextWindow window,
+    required TextWindow window,
     WebPath path = WebPath.root,
     Account? account,
   }) : this._(origin, BodyToKeep.none, path, account, window);
@@ -110,11 +110,11 @@ final class WebFetch {
           const WantedPhrase('"none", since only the window is kept'),
         );
       }
-      return WebFetch.readingWordText(
+      return WebFetch.readingText(
         origin,
         path: path,
         account: account,
-        window: decodeWordTextWindow(readAsJson),
+        window: decodeTextWindow(readAsJson),
       );
     }),
   );
@@ -126,13 +126,13 @@ final class WebFetch {
   final Account? account;
   final BodyToKeep keep;
 
-  /// Which of a Word document's text is kept, set only by
-  /// [WebFetch.readingWordText].
-  final WordTextWindow? readAs;
+  /// Which of the body's text is kept, set only by
+  /// [WebFetch.readingText].
+  final TextWindow? readAs;
 
   /// The GET this fetch sends.
   ProposedRequest get asRequest => switch (readAs) {
-    final window? => ProposedRequest.readingWordText(
+    final window? => ProposedRequest.readingText(
       origin,
       path: path,
       account: account,
@@ -154,6 +154,6 @@ final class WebFetch {
       null => null,
     },
     'keep': encodeBodyToKeep(keep),
-    if (readAs case final window?) 'readAs': encodeWordTextWindow(window),
+    if (readAs case final window?) 'readAs': encodeTextWindow(window),
   };
 }

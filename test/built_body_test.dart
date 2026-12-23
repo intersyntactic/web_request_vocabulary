@@ -28,11 +28,11 @@ final _unexpectedKey = throwsA(
 
 final _origin = Origin.parse('https://graph.example.com')!;
 final _path = WebPath.parse('/v1.0/drives/d/items/f:/Q3.docx:/content')!;
-final _builder = BodyBuilder.parse(
+final _builder = ProgramRelease.parse(
   name: 'is_docx_module.markdown_to_docx',
   version: '0.4.0',
 )!;
-final _otherBuilder = BodyBuilder.parse(
+final _otherBuilder = ProgramRelease.parse(
   name: 'is_docx_module.markdown_to_docx',
   version: '0.4.1',
 )!;
@@ -92,7 +92,7 @@ BuiltBody _built({int size = 9120}) =>
     BuiltBody.of(sha256: _hash, sizeInBytes: size, builder: _builder)!;
 
 void main() {
-  group('BodyBuilder', () {
+  group('ProgramRelease', () {
     test('is a dotted lowercase name and major.minor.patch', () {
       expect(_builder.toString(), 'is_docx_module.markdown_to_docx@0.4.0');
       for (final (name, version) in [
@@ -106,7 +106,7 @@ void main() {
         ('docx', '0.4.0-beta'),
       ]) {
         expect(
-          BodyBuilder.parse(name: name, version: version),
+          ProgramRelease.parse(name: name, version: version),
           isNull,
           reason: '$name@$version',
         );

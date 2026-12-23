@@ -227,7 +227,8 @@ GrantedRequest decodeGrantedRequest(JsonValue json) => readOrRefuse(
         savesJson ?? readsJson,
       );
     }
-    if (proposed.body?.builtAs != null) {
+    if (proposed.body case final body?
+        when body.builtAs != null || body.contentType.namesWordDocument) {
       throw JsonFieldException.at(
         json.path,
         const WantedPhrase(

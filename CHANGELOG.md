@@ -20,11 +20,17 @@ them deploy together.
   whole answer. It grants only a PUT that keeps text, with
   `FollowsNoRedirect`, and never a rule that keeps whether there are more
   pages. The grant carries the consent as `buildsWordDocument`.
-  `GrantedRequest.under` now returns null for a body with `builtAs`.
+  `GrantedRequest.under` now returns null for a body with `builtAs`, and
+  for one whose content type is a Word document's without it, so text is
+  never sent labelled as one. Whether a PUT may replace an existing
+  document is the rule's path to decide: Graph replaces one unless the
+  query holds `@microsoft.graph.conflictBehavior=fail`.
 - `SuccessfulResponse`, `RedirectNotFollowedResponse` and
   `UnsuccessfulResponse` take a `builtDocument`, a `BuiltWordDocument`
-  (sha256, size and writer version) naming the bytes sent: a 409 for a name
-  already taken, or a 3xx, still came after they went.
+  (sha256, size and writer version) naming the bytes sent: a 409 or a 3xx
+  still came after they went. A writer version a rule names must build the
+  same bytes from the same Markdown, so a request that stopped partway
+  still names what it sent.
 - `ChangingRequests.fromJson` reads `path` as `{"template": …, "fills":
   {…}}` too, as `WebFetch.fromJson` does. A logged proposal still holds only
   the path it resolves to.

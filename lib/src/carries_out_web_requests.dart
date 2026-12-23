@@ -65,9 +65,9 @@ import 'word_text_and_saved_files.dart';
 /// refuses, or a writer that fails or isn't there, is [NothingRan]: no byte
 /// was sent. Every [WebResponse] to it carries a [BuiltWordDocument] naming
 /// the bytes sent, and a 2xx body goes to the grant's [KeepsJsonFields] as
-/// any other. A [StoppedPartway] after sending carries none; the writer
-/// builds the same bytes from the same Markdown, so the logged request
-/// still names them.
+/// any other. A [StoppedPartway] after sending carries none, so a writer
+/// version a rule names must build the same bytes from the same Markdown
+/// (no clock, no random ids), for the logged request to still name them.
 ///
 /// It follows a redirect only when [GrantedRequest.decide], given the count
 /// it has followed, returns a [FollowRedirect]. It fetches the hop's

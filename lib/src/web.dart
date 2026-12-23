@@ -72,6 +72,11 @@ final class ContentType {
 
   final String value;
 
+  /// Whether this is [wordDocument]'s media type, in any case and with any
+  /// parameters.
+  bool get namesWordDocument =>
+      value.split(';').first.trim().toLowerCase() == wordDocument.value;
+
   @override
   bool operator ==(Object other) =>
       other is ContentType && other.value == value;
@@ -683,15 +688,17 @@ final class GrantedRequest {
   /// Null, too, for a proposal with a [ProposedRequest.keepTo], a
   /// [ProposedRequest.readAs] or a body with a [RequestBody.builtAs], which
   /// only [savingToFile], [readingWordText] and [puttingWordDocument]
-  /// grant: code that knows nothing of them refuses them.
+  /// grant: code that knows nothing of them refuses them. And null for a
+  /// body that [ContentType.namesWordDocument] without being built, so text
+  /// is never sent labelled as a Word document.
   static GrantedRequest? under(
     ProposedRequest proposed,
     RedirectRule redirects, {
     required ResponseBodyRule keeps,
   }) {
-    if (proposed.keepTo != null ||
-        proposed.readAs != null ||
-        proposed.body?.builtAs != null) {
+    if (proposed.keepTo != null || proposed.readAs != null) return null;
+    if (proposed.body case final body?
+        when body.builtAs != null || body.contentType.namesWordDocument) {
       return null;
     }
     if (!keeps.pairsWith(proposed.keep)) return null;
@@ -749,6 +756,11 @@ final class GrantedRequest {
   /// this way. The caller must already have checked that the flight rule
   /// covering [proposed] consents to writing Word documents, and taken
   /// [builds] and [keeps] from that rule.
+  ///
+  /// Whether a PUT replaces a document already at [ProposedRequest.path]
+  /// is the site's to say, not this grant's: Graph replaces one unless the
+  /// path's query holds `@microsoft.graph.conflictBehavior=fail`, so a rule
+  /// that must never replace one covers only paths holding it.
   static GrantedRequest? puttingWordDocument(
     ProposedRequest proposed,
     RedirectRule redirects, {
@@ -1070,7 +1082,8 @@ final class UnsuccessfulResponse extends WebResponse {
   final String? refusedBecause;
 
   /// The document the driver built and sent, for a
-  /// [GrantedRequest.puttingWordDocument]: a refusal, such as a 409 for a
-  /// name already taken, still came after the bytes went.
+  /// [GrantedRequest.puttingWordDocument]: a refusal, such as Graph's 409
+  /// for a name already taken under `conflictBehavior=fail`, still came
+  /// after the bytes went.
   final BuiltWordDocument? builtDocument;
 }

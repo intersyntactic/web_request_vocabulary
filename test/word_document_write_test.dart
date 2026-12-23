@@ -118,6 +118,35 @@ void main() {
       }
     });
 
+    test('under() refuses text labelled as a Word document', () {
+      for (final type in [
+        ContentType.wordDocument.value,
+        'Application/VND.openxmlformats-officedocument.wordprocessingml.document',
+        '${ContentType.wordDocument.value}; charset=utf-8',
+      ]) {
+        final body = RequestBody('# Q3', ContentType.parse(type)!);
+        expect(body.contentType.namesWordDocument, isTrue, reason: type);
+        expect(
+          GrantedRequest.under(
+            _put(body: body),
+            const FollowsNoRedirect(),
+            keeps: const KeepsWholeBody(),
+          ),
+          isNull,
+          reason: type,
+        );
+      }
+      expect(ContentType.json.namesWordDocument, isFalse);
+      final json = _object(encodeGrantedRequest(_granted()))
+        ..remove('buildsWordDocument')
+        ..['body'] = {
+          'text': '# Q3',
+          'contentType': ContentType.wordDocument.value,
+        }
+        ..['keeps'] = {'rule': 'wholeBody'};
+      expect(() => decodeGrantedRequest(JsonValue.parse(json)), _refusing(''));
+    });
+
     test('grants a PUT and carries the consent and the rule', () {
       final granted = _granted();
       expect(granted.buildsWordDocument, _builds);

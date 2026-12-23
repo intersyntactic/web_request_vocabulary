@@ -3,6 +3,7 @@ import 'dart:typed_data';
 
 import 'package:checked_json/checked_json.dart';
 import 'package:is_account_vocabulary/is_account_vocabulary.dart';
+import 'package:is_trajectory_os_user_vocabulary/is_trajectory_os_user_vocabulary.dart';
 import 'package:is_web_address_vocabulary/is_web_address_vocabulary.dart';
 
 import 'json_fields_to_keep.dart';
@@ -676,18 +677,20 @@ final class GrantedRequest {
   /// [KeepsWholeBody]; null when [proposed] has no [ProposedRequest.keepTo],
   /// or under() would refuse [redirects]. The caller must already have
   /// checked that the flight rule covering [proposed] consents to saving
-  /// files, and taken [saves] from that rule.
+  /// files, and taken [saves] from that rule. [suit] is the suit running
+  /// [proposed]'s trajectory, whose fetched folder alone takes the file.
   static GrantedRequest? savingToFile(
     ProposedRequest proposed,
     RedirectRule redirects, {
     required SavesBodyToFile saves,
+    required Suit suit,
   }) {
     if (proposed.keepTo == null) return null;
     return _granted(
       proposed,
       redirects,
       const KeepsWholeBody(),
-      savesToFile: saves,
+      savesToFile: GrantedFileSave._(saves, suit),
     );
   }
 
@@ -699,19 +702,27 @@ final class GrantedRequest {
   /// [FollowsNoRedirect], since a followed hop would send the file
   /// elsewhere. The caller must already have checked that the flight rule
   /// covering [proposed] consents to sending built files, and taken
-  /// [sends], [redirects] and [keeps] from that rule.
+  /// [sends], [redirects] and [keeps] from that rule. [suit] is the suit
+  /// running [proposed]'s trajectory, whose built folder alone the file is
+  /// read from.
   static GrantedRequest? sendingBuiltFile(
     ProposedRequest proposed,
     RedirectRule redirects, {
     required SendsBuiltFile sends,
     required ResponseBodyRule keeps,
+    required Suit suit,
   }) {
     if (proposed.body is! BuiltFile ||
         redirects != const FollowsNoRedirect() ||
         !keeps.pairsWith(proposed.keep)) {
       return null;
     }
-    return _granted(proposed, redirects, keeps, sendsBuiltFile: sends);
+    return _granted(
+      proposed,
+      redirects,
+      keeps,
+      sendsBuiltFile: GrantedFileSend._(sends, suit),
+    );
   }
 
   /// [proposed] granted [redirects], unless they escape what it may reach.
@@ -719,8 +730,8 @@ final class GrantedRequest {
     ProposedRequest proposed,
     RedirectRule redirects,
     ResponseBodyRule keeps, {
-    SavesBodyToFile? savesToFile,
-    SendsBuiltFile? sendsBuiltFile,
+    GrantedFileSave? savesToFile,
+    GrantedFileSend? sendsBuiltFile,
   }) {
     return switch (redirects) {
       RedirectsStayUnder(:final under)
@@ -748,15 +759,17 @@ final class GrantedRequest {
   /// [KeepsJsonFields.keepFrom] returns.
   final ResponseBodyRule keeps;
 
-  /// The rule's consent to save the body to a file, set only by
-  /// [savingToFile]. The driver saves a file only under it, and a body
-  /// over its [SavesBodyToFile.mostBytes] is `StoppedPartway`.
-  final SavesBodyToFile? savesToFile;
+  /// The rule's consent to save the body to a file, and the suit whose
+  /// fetched folder takes it, set only by [savingToFile]. The driver saves a
+  /// file only under it, and a body over its [SavesBodyToFile.mostBytes] is
+  /// `StoppedPartway`.
+  final GrantedFileSave? savesToFile;
 
-  /// The rule's consent to send a built file, set only by
-  /// [sendingBuiltFile]. The driver sends one only under it, and refuses a
-  /// file over its [SendsBuiltFile.mostBytes].
-  final SendsBuiltFile? sendsBuiltFile;
+  /// The rule's consent to send a built file, and the suit whose built
+  /// folder it is read from, set only by [sendingBuiltFile]. The driver
+  /// sends one only under it, and refuses a file over its
+  /// [SendsBuiltFile.mostBytes].
+  final GrantedFileSend? sendsBuiltFile;
 
   /// Whether the driver may follow a redirect to [hop], the absolute
   /// address it points to, having already followed [alreadyFollowed]: a
@@ -767,6 +780,28 @@ final class GrantedRequest {
   /// rule's own count.
   RedirectDecision decide(Uri hop, {required int alreadyFollowed}) =>
       redirects._decideFor(hop, proposed.method, alreadyFollowed);
+}
+
+/// What a [GrantedRequest.savingToFile] carries: the rule's [consent], and
+/// the [suit] running the request's trajectory, whose fetched folder alone
+/// takes the file. Made only with a grant, so a file save always names a
+/// suit and no other grant does.
+final class GrantedFileSave {
+  const GrantedFileSave._(this.consent, this.suit);
+
+  final SavesBodyToFile consent;
+  final Suit suit;
+}
+
+/// What a [GrantedRequest.sendingBuiltFile] carries: the rule's [consent],
+/// and the [suit] running the request's trajectory, whose built folder
+/// alone the file is read from. Made only with a grant, so a file send
+/// always names a suit and no other grant does.
+final class GrantedFileSend {
+  const GrantedFileSend._(this.consent, this.suit);
+
+  final SendsBuiltFile consent;
+  final Suit suit;
 }
 
 /// A response's body, as its [ProposedRequest.keep] asked and its

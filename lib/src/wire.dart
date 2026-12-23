@@ -2,6 +2,7 @@ import 'dart:convert';
 
 import 'package:checked_json/checked_json.dart';
 import 'package:is_account_vocabulary/is_account_vocabulary.dart';
+import 'package:is_trajectory_os_user_vocabulary/is_trajectory_os_user_vocabulary.dart';
 import 'package:is_web_address_vocabulary/is_web_address_vocabulary.dart';
 
 import 'json_fields_to_keep.dart';
@@ -145,10 +146,10 @@ Object? encodeGrantedRequest(GrantedRequest request) => {
   ..._proposedMap(request.proposed),
   'redirects': encodeRedirectRule(request.redirects),
   'keeps': encodeResponseBodyRule(request.keeps),
-  if (request.savesToFile case final saves?)
-    'savesToFile': encodeSavesBodyToFile(saves),
-  if (request.sendsBuiltFile case final sends?)
-    'sendsBuiltFile': encodeSendsBuiltFile(sends),
+  if (request.savesToFile case GrantedFileSave(:final consent, :final suit))
+    'savesToFile': {'mostBytes': consent.mostBytes, 'suit': suit.name},
+  if (request.sendsBuiltFile case GrantedFileSend(:final consent, :final suit))
+    'sendsBuiltFile': {'mostBytes': consent.mostBytes, 'suit': suit.name},
 };
 
 /// A granted request read back, as a driver's service receives it: the
@@ -293,7 +294,7 @@ GrantedRequest _savingToFile(
 ) {
   final (redirectRule, redirectsJson) = redirects;
   final (bodyRule, keepsJson) = keeps;
-  final saves = _decodeSaves(savesJson);
+  final (saves, suit) = _decodeGrantedSave(savesJson);
   if (bodyRule != const KeepsWholeBody()) {
     throw JsonFieldException.at(
       keepsJson.path,
@@ -306,7 +307,12 @@ GrantedRequest _savingToFile(
       const WantedPhrase('consent that fits this request'),
     );
   }
-  return GrantedRequest.savingToFile(proposed, redirectRule, saves: saves) ??
+  return GrantedRequest.savingToFile(
+        proposed,
+        redirectRule,
+        saves: saves,
+        suit: suit,
+      ) ??
       (throw JsonFieldException.at(
         redirectsJson.path,
         const WantedPhrase('a rule this request can be granted under'),
@@ -325,7 +331,7 @@ GrantedRequest _sendingBuiltFile(
 ) {
   final (redirectRule, redirectsJson) = redirects;
   final (bodyRule, keepsJson) = keeps;
-  final sends = _decodeSends(sendsJson);
+  final (sends, suit) = _decodeGrantedSend(sendsJson);
   if (proposed.body is! BuiltFile) {
     throw JsonFieldException.at(
       sendsJson.path,
@@ -343,6 +349,7 @@ GrantedRequest _sendingBuiltFile(
         redirectRule,
         sends: sends,
         keeps: bodyRule,
+        suit: suit,
       ) ??
       (throw JsonFieldException.at(
         keepsJson.path,
@@ -375,6 +382,38 @@ SendsBuiltFile decodeSendsBuiltFile(JsonValue json) => readOrRefuse(
   DecodedValueKind.sendsBuiltFile,
   () => _decodeSends(json),
 );
+
+/// A file save's consent as a grant carries it: `mostBytes` and the
+/// required `suit`, and nothing else.
+(SavesBodyToFile, Suit) _decodeGrantedSave(JsonValue json) =>
+    json.asObject().strictly((r) {
+      final most = r.value('mostBytes');
+      return (
+        SavesBodyToFile.upTo(most.asInteger()) ??
+            (throw JsonFieldException.at(
+              most.path,
+              const WantedPhrase('a whole number from 1 to 16777216'),
+            )),
+        r.parsed('suit', Suit.parse, _suitWanted),
+      );
+    });
+
+/// A file send's consent as a grant carries it: `mostBytes` and the
+/// required `suit`, and nothing else.
+(SendsBuiltFile, Suit) _decodeGrantedSend(JsonValue json) =>
+    json.asObject().strictly((r) {
+      final most = r.value('mostBytes');
+      return (
+        SendsBuiltFile.upTo(most.asInteger()) ??
+            (throw JsonFieldException.at(
+              most.path,
+              const WantedPhrase('a whole number from 1 to 16777216'),
+            )),
+        r.parsed('suit', Suit.parse, _suitWanted),
+      );
+    });
+
+const _suitWanted = WantedPhrase('a suit, <agency>-suit-<n> or root');
 
 SavesBodyToFile _decodeSaves(JsonValue json) => json.asObject().strictly((r) {
   final most = r.value('mostBytes');

@@ -1,6 +1,7 @@
 import 'dart:convert';
 
 import 'package:checked_json/checked_json.dart';
+import 'package:is_trajectory_os_user_vocabulary/is_trajectory_os_user_vocabulary.dart';
 import 'package:is_web_address_vocabulary/is_web_address_vocabulary.dart';
 import 'package:is_web_request_vocabulary/is_web_request_vocabulary.dart';
 import 'package:test/test.dart';
@@ -47,6 +48,7 @@ final _docx = ContentType.parse(
 )!;
 
 final _toFile = ProposedRequest.fetchingToFile(_origin, path: _path);
+final _suit = Suit.parse('ens-suit-2')!;
 final _saves = SavesBodyToFile.upTo(1024 * 1024)!;
 final _sends = SendsBuiltFile.upTo(1024 * 1024)!;
 
@@ -75,6 +77,7 @@ GrantedRequest _sending() => GrantedRequest.sendingBuiltFile(
   _put(),
   const FollowsNoRedirect(),
   sends: _sends,
+  suit: _suit,
   keeps: _keeps,
 )!;
 
@@ -82,6 +85,7 @@ GrantedRequest _saving() => GrantedRequest.savingToFile(
   _toFile,
   const FollowsNoRedirect(),
   saves: _saves,
+  suit: _suit,
 )!;
 
 void main() {
@@ -162,7 +166,8 @@ void main() {
 
     test('savingToFile grants it and carries the cap', () {
       final granted = _saving();
-      expect(granted.savesToFile, _saves);
+      expect(granted.savesToFile?.consent, _saves);
+      expect(granted.savesToFile?.suit, _suit);
       expect(granted.sendsBuiltFile, isNull);
       expect(granted.keeps, const KeepsWholeBody());
     });
@@ -178,6 +183,7 @@ void main() {
             proposed,
             const FollowsNoRedirect(),
             saves: _saves,
+            suit: _suit,
           ),
           isNull,
         );
@@ -194,6 +200,7 @@ void main() {
           _toFile,
           RedirectsStayUnder(elsewhere),
           saves: _saves,
+          suit: _suit,
         ),
         isNull,
       );
@@ -219,7 +226,8 @@ void main() {
 
     test('sendingBuiltFile grants it and carries the cap and the rule', () {
       final granted = _sending();
-      expect(granted.sendsBuiltFile, _sends);
+      expect(granted.sendsBuiltFile?.consent, _sends);
+      expect(granted.sendsBuiltFile?.suit, _suit);
       expect(granted.savesToFile, isNull);
       expect(granted.keeps, _keeps);
       expect(granted.proposed.body, BuiltFile(_hash, _docx));
@@ -231,6 +239,7 @@ void main() {
           _put(),
           const FollowsNoRedirect(),
           sends: _sends,
+          suit: _suit,
           keeps: const KeepsWholeBody(),
         )?.keeps,
         const KeepsWholeBody(),
@@ -240,6 +249,7 @@ void main() {
           _put(keep: BodyToKeep.none),
           const FollowsNoRedirect(),
           sends: _sends,
+          suit: _suit,
           keeps: _keeps,
         ),
         isNull,
@@ -258,6 +268,7 @@ void main() {
             proposed,
             const FollowsNoRedirect(),
             sends: _sends,
+            suit: _suit,
             keeps: _keeps,
           ),
           isNull,
@@ -272,6 +283,7 @@ void main() {
           _put(),
           RedirectsStayUnder(prefix),
           sends: _sends,
+          suit: _suit,
           keeps: _keeps,
         ),
         isNull,
@@ -359,15 +371,20 @@ void main() {
       final granted = decodeGrantedRequest(
         _overTheWire(encodeGrantedRequest(_saving())),
       );
-      expect(granted.savesToFile, _saves);
+      expect(granted.savesToFile?.consent, _saves);
+      expect(granted.savesToFile?.suit, _suit);
       expect(granted.proposed.keepTo, const FileByHash());
     });
 
     test('a built file send round-trips as a grant', () {
       final json = encodeGrantedRequest(_sending());
-      expect(_object(json)['sendsBuiltFile'], {'mostBytes': 1024 * 1024});
+      expect(_object(json)['sendsBuiltFile'], {
+        'mostBytes': 1024 * 1024,
+        'suit': 'ens-suit-2',
+      });
       final granted = decodeGrantedRequest(_overTheWire(json));
-      expect(granted.sendsBuiltFile, _sends);
+      expect(granted.sendsBuiltFile?.consent, _sends);
+      expect(granted.sendsBuiltFile?.suit, _suit);
       expect(granted.keeps, _keeps);
       expect(granted.proposed.body, BuiltFile(_hash, _docx));
     });
@@ -411,7 +428,7 @@ void main() {
       expect(
         () => decodeGrantedRequest(
           _with(ordinary, {
-            'savesToFile': {'mostBytes': 10},
+            'savesToFile': {'mostBytes': 10, 'suit': 'ens-suit-2'},
           }),
         ),
         _refusing('savesToFile'),
@@ -432,11 +449,43 @@ void main() {
       expect(
         () => decodeGrantedRequest(
           _with(text, {
-            'sendsBuiltFile': {'mostBytes': 10},
+            'sendsBuiltFile': {'mostBytes': 10, 'suit': 'ens-suit-2'},
           }),
         ),
         _refusing('sendsBuiltFile'),
       );
+    });
+
+    test('a file grant needs a suit, and a real one', () {
+      for (final json in [
+        encodeGrantedRequest(_saving()),
+        encodeGrantedRequest(_sending()),
+      ]) {
+        final key = _object(json).containsKey('savesToFile')
+            ? 'savesToFile'
+            : 'sendsBuiltFile';
+        final consent = _object(_object(json)[key]);
+        expect(
+          () => decodeGrantedRequest(
+            _with(json, {
+              key: {...consent}..remove('suit'),
+            }),
+          ),
+          throwsA(isA<JsonFieldException>()),
+          reason: '$key with no suit',
+        );
+        for (final bad in ['ens-loop-2', 'nobody', '', 'ens-suit-0']) {
+          expect(
+            () => decodeGrantedRequest(
+              _with(json, {
+                key: {...consent, 'suit': bad},
+              }),
+            ),
+            _refusing('$key.suit'),
+            reason: '$key suit "$bad"',
+          );
+        }
+      }
     });
 
     test('a grant to save is refused with any other rule or cap', () {
@@ -456,7 +505,7 @@ void main() {
         expect(
           () => decodeGrantedRequest(
             _with(json, {
-              'savesToFile': {'mostBytes': mostBytes},
+              'savesToFile': {'mostBytes': mostBytes, 'suit': 'ens-suit-2'},
             }),
           ),
           _refusing('savesToFile.mostBytes'),
@@ -465,7 +514,7 @@ void main() {
       expect(
         () => decodeGrantedRequest(
           _with(json, {
-            'sendsBuiltFile': {'mostBytes': 10},
+            'sendsBuiltFile': {'mostBytes': 10, 'suit': 'ens-suit-2'},
           }),
         ),
         _refusing('sendsBuiltFile'),
@@ -495,7 +544,7 @@ void main() {
         expect(
           () => decodeGrantedRequest(
             _with(json, {
-              'sendsBuiltFile': {'mostBytes': mostBytes},
+              'sendsBuiltFile': {'mostBytes': mostBytes, 'suit': 'ens-suit-2'},
             }),
           ),
           _refusing('sendsBuiltFile.mostBytes'),

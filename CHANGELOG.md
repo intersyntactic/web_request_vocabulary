@@ -20,11 +20,16 @@ body becomes a closed set.
   `ProposedRequest.changeWithNoBody` makes one with none, so a
   `TextRequestBody.of` that refused its text can't quietly become a request
   with no body.
-- `CarriesOutWebRequests.carryOutWebRequest` takes `required Suit? filesOf`
-  (is_trajectory_os_user_vocabulary): the suit whose fetched and built
-  folders the driver may use, the one running the request's trajectory, or
-  null for a caller with none. A file save or a built file with no suit is
-  `NothingRan`, so one trajectory's files never reach another's request.
+- A file grant names its suit (is_trajectory_os_user_vocabulary's
+  `Suit`): `GrantedRequest.savingToFile(..., suit:)` and
+  `sendingBuiltFile(..., suit:)` require the suit running the request's
+  trajectory, and the grant holds it with the rule's consent as a
+  `GrantedFileSave` or `GrantedFileSend`. So `savesToFile` and
+  `sendsBuiltFile` are now those, not the bare consents. Only that suit's
+  fetched folder takes a saved file and only its built folder gives a sent
+  one, so one trajectory's files never reach another's request; and a file
+  grant without a suit, or a plain grant with one, can't be built. On the
+  wire each carries `suit` beside `mostBytes`, and is refused without it.
 - `SendsBuiltFile.upTo(mostBytes)` (1 byte to 16 MiB) is a flight rule's
   consent to send a built file, and `GrantedRequest.sendingBuiltFile` the
   only grant for one, taking the rule's own `ResponseBodyRule` and only

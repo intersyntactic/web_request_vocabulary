@@ -42,9 +42,10 @@ them deploy together.
   reads a cut yet.
 - `encodeBuildsWordDocument`/`decodeBuildsWordDocument`, for a rule that
   holds its consent whole.
-- `is_web_address_vocabulary` ^0.4.4, whose `PathSegment` allows a set of
+- `is_web_address_vocabulary` ^0.4.5, whose `PathSegment` allows a set of
   characters rather than refusing a list, so a fill can't hold one that
-  NFKC folds to `/`, `:` or `..`.
+  NFKC folds to `/`, `:` or `..`, nor a `?` or `#` that would cut off a
+  query after its hole, such as `conflictBehavior=fail`.
 
 ## 0.13.1
 

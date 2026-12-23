@@ -560,7 +560,7 @@ void main() {
     });
 
     test('a fill that is not one plain segment refuses the request', () {
-      for (final name in ['', '..', 'a/b', 'a:b', 'a\ufe30b', 'a%3Ab']) {
+      for (final name in ['', '..', 'a/b', 'a:b', 'a\ufe30b', 'a%3Ab', 'a?b', 'a#b']) {
         expect(
           () => ChangingRequests.fromJson(
             JsonValue.parse([

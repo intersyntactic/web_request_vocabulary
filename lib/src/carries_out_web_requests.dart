@@ -49,9 +49,11 @@ import 'word_text_and_saved_files.dart';
 /// [ProposedRequest.keep] asks, it hands the 2xx body to the reader
 /// [ReadsWordText.readerVersion] names, and answers with
 /// [SuccessfulResponse.cutFromWordDocument]: the body's sha256, the
-/// document's length in characters, and at most [WordTextWindow.maxChars]
-/// characters from [WordTextWindow.offset], refusing a longer answer from
-/// the reader. When [WordTextWindow.cutFrom] names a different sha256 it
+/// document's length in characters, where the window starts, and at most
+/// [WordTextWindow.maxChars] characters from there, refusing a longer answer
+/// from the reader. [WordTextCut.start] is the reader's, and the driver
+/// checks it is [WordTextWindow.offset] or one past it, or the length when
+/// the offset is past the end. When [WordTextWindow.cutFrom] names a different sha256 it
 /// keeps no text, and a window too large to record is
 /// [SuccessfulResponse.cutTooLargeToRecord]. A reader that refuses, fails
 /// or isn't there is [StoppedPartway]. It reads a document under that grant

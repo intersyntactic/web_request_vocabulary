@@ -34,6 +34,12 @@ them deploy together.
 - `ChangingRequests.fromJson` reads `path` as `{"template": …, "fills":
   {…}}` too, as `WebFetch.fromJson` does. A logged proposal still holds only
   the path it resolves to.
+- `WordTextCut` gains a required `start`: where the window really begins,
+  which the reader may put one past the requested offset rather than split
+  an escape from what it escapes. `WordTextCut.of` takes it and returns
+  null unless 0 <= start <= totalChars, and the wire requires it. This
+  changes 0.13.1's API and wire in a patch, since nothing deployed writes or
+  reads a cut yet.
 - `encodeBuildsWordDocument`/`decodeBuildsWordDocument`, for a rule that
   holds its consent whole.
 - `is_web_address_vocabulary` ^0.4.4, whose `PathSegment` allows a set of

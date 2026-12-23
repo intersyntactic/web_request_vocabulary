@@ -181,16 +181,27 @@ final class ReadsWordText {
 }
 
 /// What a window was cut from: the fetched bytes' [sha256] and how many
-/// characters of text the whole document holds, [totalChars].
+/// characters of text the whole document holds, [totalChars]; and where
+/// the window really starts, [start], which the reader may put one past the
+/// requested offset rather than split an escape from what it escapes.
 final class WordTextCut {
-  const WordTextCut._(this.sha256, this.totalChars);
+  const WordTextCut._(this.sha256, this.totalChars, this.start);
 
-  /// The cut, or null when [totalChars] is negative.
-  static WordTextCut? of({required Sha256 sha256, required int totalChars}) =>
-      totalChars >= 0 ? WordTextCut._(sha256, totalChars) : null;
+  /// The cut, or null unless 0 <= [start] <= [totalChars].
+  static WordTextCut? of({
+    required Sha256 sha256,
+    required int totalChars,
+    required int start,
+  }) => start >= 0 && start <= totalChars
+      ? WordTextCut._(sha256, totalChars, start)
+      : null;
 
   final Sha256 sha256;
   final int totalChars;
+
+  /// The position of the window's first character in the document's text:
+  /// the next window starts at [start] plus the kept text's length.
+  final int start;
 }
 
 // Building a Word document to send

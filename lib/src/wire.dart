@@ -860,6 +860,7 @@ Object? encodeWebResponse(WebResponse response) => {
           'wordTextCut': {
             'sha256': cut.sha256.hex,
             'totalChars': cut.totalChars,
+            'start': cut.start,
           },
         if (builtDocument case final built?)
           'builtDocument': _encodeBuilt(built),
@@ -1035,16 +1036,18 @@ BuiltWordDocument? _builtOrNull(RecordingJsonReader r) {
   });
 }
 
-/// A [WordTextCut] read back.
+/// A [WordTextCut] read back: `start` is required, and from 0 to
+/// `totalChars`.
 WordTextCut _decodeCut(JsonValue json) => json.asObject().strictly((c) {
-  final total = c.value('totalChars');
+  final start = c.value('start');
   return WordTextCut.of(
         sha256: c.parsed('sha256', Sha256.parse, _sha256Wanted),
-        totalChars: total.asInteger(),
+        totalChars: c.integer('totalChars'),
+        start: start.asInteger(),
       ) ??
       (throw JsonFieldException.at(
-        total.path,
-        const WantedPhrase('a whole number, 0 or more'),
+        start.path,
+        const WantedPhrase('a whole number from 0 to totalChars'),
       ));
 });
 

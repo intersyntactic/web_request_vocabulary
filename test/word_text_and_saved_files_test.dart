@@ -149,8 +149,11 @@ void main() {
         ),
         isNull,
       );
-      expect(WordTextCut.of(sha256: _hash, totalChars: -1), isNull);
-      expect(WordTextCut.of(sha256: _hash, totalChars: 0), isNotNull);
+      expect(WordTextCut.of(sha256: _hash, totalChars: -1, start: 0), isNull);
+      expect(WordTextCut.of(sha256: _hash, totalChars: 0, start: 0), isNotNull);
+      expect(WordTextCut.of(sha256: _hash, totalChars: 9, start: -1), isNull);
+      expect(WordTextCut.of(sha256: _hash, totalChars: 9, start: 9), isNotNull);
+      expect(WordTextCut.of(sha256: _hash, totalChars: 9, start: 10), isNull);
     });
   });
 
@@ -562,7 +565,7 @@ void main() {
     });
 
     test('a window of text round-trips, and without text when it changed', () {
-      final cut = WordTextCut.of(sha256: _hash, totalChars: 9000)!;
+      final cut = WordTextCut.of(sha256: _hash, totalChars: 9000, start: 41)!;
       final withText = decodeWebResponse(
         _overTheWire(
           encodeWebResponse(
@@ -575,6 +578,7 @@ void main() {
         ),
       );
       expect((withText as SuccessfulResponse).wordTextCut?.totalChars, 9000);
+      expect(withText.wordTextCut?.start, 41);
       expect((withText.body as TextBody).text, 'Hello');
       final changed = decodeWebResponse(
         _overTheWire(
@@ -586,7 +590,7 @@ void main() {
     });
 
     test('a window too large to record keeps its cut', () {
-      final cut = WordTextCut.of(sha256: _hash, totalChars: 9000)!;
+      final cut = WordTextCut.of(sha256: _hash, totalChars: 9000, start: 0)!;
       final decoded = decodeWebResponse(
         _overTheWire(
           encodeWebResponse(SuccessfulResponse.cutTooLargeToRecord(_ok, cut)),
@@ -596,11 +600,41 @@ void main() {
       expect(decoded.wordTextCut?.totalChars, 9000);
     });
 
+    test('a cut is refused without a start, or with one past the end', () {
+      final json = _object(
+        encodeWebResponse(
+          SuccessfulResponse.cutFromWordDocument(
+            _ok,
+            WordTextCut.of(sha256: _hash, totalChars: 9, start: 1)!,
+          ),
+        ),
+      );
+      final cut = _object(json['wordTextCut']);
+      expect(
+        () => decodeWebResponse(
+          JsonValue.parse({
+            ...json,
+            'wordTextCut': {...cut}..remove('start'),
+          }),
+        ),
+        throwsA(isA<JsonFieldException>()),
+      );
+      expect(
+        () => decodeWebResponse(
+          JsonValue.parse({
+            ...json,
+            'wordTextCut': {...cut, 'start': 10},
+          }),
+        ),
+        _refusing('wordTextCut.start'),
+      );
+    });
+
     test('a window of text is refused with a body that is not text', () {
       final json = encodeWebResponse(
         SuccessfulResponse.cutFromWordDocument(
           _ok,
-          WordTextCut.of(sha256: _hash, totalChars: 1)!,
+          WordTextCut.of(sha256: _hash, totalChars: 1, start: 0)!,
         ),
       );
       for (final body in [

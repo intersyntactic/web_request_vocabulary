@@ -21,7 +21,9 @@ enum DecodedValueKind {
   creationReadingRule(WantedPhrase('a creation reading rule')),
   changingRequests(WantedPhrase('requests that change something')),
   webFetch(WantedPhrase('a web fetch')),
-  wordTextWindow(WantedPhrase('a Word text window'));
+  wordTextWindow(WantedPhrase('a Word text window')),
+  savesBodyToFile(WantedPhrase('consent to save a body to a file')),
+  readsWordText(WantedPhrase('consent to keep Word text'));
 
   const DecodedValueKind(this.phrase);
 

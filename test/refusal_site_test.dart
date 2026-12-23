@@ -385,6 +385,8 @@ void main() {
         'decodeContentType',
         'decodeRequestBody',
         'decodeWordTextWindow',
+        'decodeSavesBodyToFile',
+        'decodeReadsWordText',
         'decodeProposedRequest',
         'decodeGrantedRequest',
         'decodeRedirectRule',

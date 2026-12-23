@@ -117,12 +117,9 @@ Object? encodeGrantedRequest(GrantedRequest request) => {
   'redirects': encodeRedirectRule(request.redirects),
   'keeps': encodeResponseBodyRule(request.keeps),
   if (request.savesToFile case final saves?)
-    'savesToFile': {'mostBytes': saves.mostBytes},
+    'savesToFile': encodeSavesBodyToFile(saves),
   if (request.readsWordText case final reads?)
-    'readsWordText': {
-      'mostChars': reads.mostChars,
-      'readerVersion': reads.readerVersion.value,
-    },
+    'readsWordText': encodeReadsWordText(reads),
 };
 
 /// A granted request read back, as a driver's service receives it: the
@@ -293,6 +290,33 @@ bool _readsFits(ProposedRequest proposed, JsonValue reads) =>
       final window? => _decodeReads(reads).covers(window),
       null => false,
     };
+
+// SavesBodyToFile and ReadsWordText
+
+Object? encodeSavesBodyToFile(SavesBodyToFile saves) => {
+  'mostBytes': saves.mostBytes,
+};
+
+/// A rule's consent to save a body to a file, read back: `mostBytes`, 1 to
+/// 16 MiB, and nothing else.
+SavesBodyToFile decodeSavesBodyToFile(JsonValue json) => readOrRefuse(
+  json,
+  DecodedValueKind.savesBodyToFile,
+  () => _decodeSaves(json),
+);
+
+Object? encodeReadsWordText(ReadsWordText reads) => {
+  'mostChars': reads.mostChars,
+  'readerVersion': reads.readerVersion.value,
+};
+
+/// A rule's consent to keep Word text, read back: `mostChars`, 1 to
+/// 1,000,000, and `readerVersion`, and nothing else.
+ReadsWordText decodeReadsWordText(JsonValue json) => readOrRefuse(
+  json,
+  DecodedValueKind.readsWordText,
+  () => _decodeReads(json),
+);
 
 SavesBodyToFile _decodeSaves(JsonValue json) => json.asObject().strictly((r) {
   final most = r.value('mostBytes');

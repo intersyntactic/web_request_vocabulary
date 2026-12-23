@@ -615,6 +615,42 @@ void main() {
     });
   });
 
+  group('a rule row holds its consent through the public codec', () {
+    test('both consents round-trip', () {
+      expect(
+        decodeSavesBodyToFile(_overTheWire(encodeSavesBodyToFile(_saves))),
+        _saves,
+      );
+      expect(
+        decodeReadsWordText(_overTheWire(encodeReadsWordText(_reads))),
+        _reads,
+      );
+    });
+
+    test('a consent out of range or with an extra field is refused', () {
+      expect(
+        () => decodeSavesBodyToFile(JsonValue.parse({'mostBytes': 0})),
+        _refusing('mostBytes'),
+      );
+      expect(
+        () => decodeReadsWordText(
+          JsonValue.parse({'mostChars': 1000001, 'readerVersion': '0.3.0'}),
+        ),
+        _refusing('mostChars'),
+      );
+      expect(
+        () => decodeReadsWordText(JsonValue.parse({'mostChars': 10})),
+        _refusing('readerVersion'),
+      );
+      expect(
+        () => decodeSavesBodyToFile(
+          JsonValue.parse({'mostBytes': 10, 'path': '/tmp'}),
+        ),
+        _unexpectedKey,
+      );
+    });
+  });
+
   group('WebFetch', () {
     test(
       'readingWordText keeps nothing and its request carries the window',

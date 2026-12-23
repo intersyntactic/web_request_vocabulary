@@ -5,6 +5,7 @@ import 'package:is_web_address_vocabulary/is_web_address_vocabulary.dart';
 import 'refusal_boundary.dart';
 import 'web.dart';
 import 'wire.dart';
+import 'word_text_and_saved_files.dart';
 
 /// Requests a tool asks to send that change something: at least one, and
 /// none a GET, since a GET is a [WebFetch].
@@ -56,30 +57,65 @@ final class ChangingRequests {
 /// body to keep. It has no body or headers to carry words.
 final class WebFetch {
   const WebFetch(
-    this.origin, {
-    required this.keep,
-    this.path = WebPath.root,
-    this.account,
-  });
+    Origin origin, {
+    required BodyToKeep keep,
+    WebPath path = WebPath.root,
+    Account? account,
+  }) : this._(origin, keep, path, account, null);
 
-  /// [json] as a fetch: `origin`, `path` and `keep`, and `account`, which
-  /// may be absent or null. Any other field, such as a body or headers, is
-  /// refused rather than dropped.
+  /// A fetch of a Word document keeping only [window] of its text, as
+  /// [ProposedRequest.readingWordText]. [keep] is [BodyToKeep.none].
+  const WebFetch.readingWordText(
+    Origin origin, {
+    required WordTextWindow window,
+    WebPath path = WebPath.root,
+    Account? account,
+  }) : this._(origin, BodyToKeep.none, path, account, window);
+
+  const WebFetch._(
+    this.origin,
+    this.keep,
+    this.path,
+    this.account,
+    this.readAs,
+  );
+
+  /// [json] as a fetch: `origin`, `path` and `keep`, `account`, which may
+  /// be absent or null, and `readAs`, which may be absent and needs `keep`
+  /// to be `none`. `path` is a path, or an object of a `template` and the
+  /// `fills` for its holes, each one path segment, which is filled here: a
+  /// fetch holds and writes only the path it resolves to. Any other field, such as a body or headers, is refused
+  /// rather than dropped.
   factory WebFetch.fromJson(JsonValue json) => readOrRefuse(
     json,
     DecodedValueKind.webFetch,
-    () => json.asObject().strictly(
-      (r) => WebFetch(
-        decodeOrigin(r.value('origin')),
-        path: decodeWebPath(r.value('path')),
-        account: r.parsedOrNull(
-          'account',
-          Account.parse,
-          const WantedPhrase('an account'),
-        ),
-        keep: decodeBodyToKeep(r.value('keep')),
-      ),
-    ),
+    () => json.asObject().strictly((r) {
+      final origin = decodeOrigin(r.value('origin'));
+      final path = _pathOrFilledTemplate(r.value('path'));
+      final account = r.parsedOrNull(
+        'account',
+        Account.parse,
+        const WantedPhrase('an account'),
+      );
+      final keepJson = r.value('keep');
+      final keep = decodeBodyToKeep(keepJson);
+      final readAsJson = r.valueOrNull('readAs');
+      if (readAsJson == null) {
+        return WebFetch(origin, path: path, account: account, keep: keep);
+      }
+      if (keep != BodyToKeep.none) {
+        throw JsonFieldException.at(
+          keepJson.path,
+          const WantedPhrase('"none", since only the window is kept'),
+        );
+      }
+      return WebFetch.readingWordText(
+        origin,
+        path: path,
+        account: account,
+        window: decodeWordTextWindow(readAsJson),
+      );
+    }),
   );
 
   final Origin origin;
@@ -89,9 +125,25 @@ final class WebFetch {
   final Account? account;
   final BodyToKeep keep;
 
+  /// Which of a Word document's text is kept, set only by
+  /// [WebFetch.readingWordText].
+  final WordTextWindow? readAs;
+
   /// The GET this fetch sends.
-  ProposedRequest get asRequest =>
-      ProposedRequest.get(origin, path: path, account: account, keep: keep);
+  ProposedRequest get asRequest => switch (readAs) {
+    final window? => ProposedRequest.readingWordText(
+      origin,
+      path: path,
+      account: account,
+      window: window,
+    ),
+    null => ProposedRequest.get(
+      origin,
+      path: path,
+      account: account,
+      keep: keep,
+    ),
+  };
 
   Object? toJson() => {
     'origin': encodeOrigin(origin),
@@ -101,5 +153,34 @@ final class WebFetch {
       null => null,
     },
     'keep': encodeBodyToKeep(keep),
+    if (readAs case final window?) 'readAs': encodeWordTextWindow(window),
   };
 }
+
+/// [json] as a path: a string, or a template filled with its `fills`, each
+/// read as one segment and keyed by the hole it fills.
+WebPath _pathOrFilledTemplate(JsonValue json) => switch (json) {
+  JsonString() => decodeWebPath(json),
+  JsonObject() => json.strictly((r) {
+    final template = decodePathTemplate(r.value('template'));
+    final fillsJson = r.value('fills');
+    final fills = {
+      for (final (:key, :value, where: _) in fillsJson.asObject().decodedFields(
+        decodePathSegment,
+      ))
+        key: value,
+    };
+    return template.fill(fills) ??
+        (throw JsonFieldException.at(
+          fillsJson.path,
+          const WantedPhrase("one fill for each of the template's holes"),
+        ));
+  }),
+  JsonList() ||
+  JsonNumber() ||
+  JsonBoolean() ||
+  JsonNull() => throw JsonFieldException.at(
+    json.path,
+    const WantedPhrase('a path, or a template and its fills'),
+  ),
+};

@@ -21,3 +21,4 @@ export 'src/json_fields_to_keep.dart'
 export 'src/tool_web_requests.dart';
 export 'src/web.dart';
 export 'src/wire.dart';
+export 'src/word_text_and_saved_files.dart';

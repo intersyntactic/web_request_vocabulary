@@ -82,14 +82,16 @@ final class WebFetch {
 
   /// [json] as a fetch: `origin`, `path` and `keep`, `account`, which may
   /// be absent or null, and `readAs`, which may be absent and needs `keep`
-  /// to be `none`. Any other field, such as a body or headers, is refused
+  /// to be `none`. `path` is a path, or an object of a `template` and the
+  /// `fills` for its holes, each one path segment, which is filled here: a
+  /// fetch holds and writes only the path it resolves to. Any other field, such as a body or headers, is refused
   /// rather than dropped.
   factory WebFetch.fromJson(JsonValue json) => readOrRefuse(
     json,
     DecodedValueKind.webFetch,
     () => json.asObject().strictly((r) {
       final origin = decodeOrigin(r.value('origin'));
-      final path = decodeWebPath(r.value('path'));
+      final path = _pathOrFilledTemplate(r.value('path'));
       final account = r.parsedOrNull(
         'account',
         Account.parse,
@@ -154,3 +156,31 @@ final class WebFetch {
     if (readAs case final window?) 'readAs': encodeWordTextWindow(window),
   };
 }
+
+/// [json] as a path: a string, or a template filled with its `fills`, each
+/// read as one segment and keyed by the hole it fills.
+WebPath _pathOrFilledTemplate(JsonValue json) => switch (json) {
+  JsonString() => decodeWebPath(json),
+  JsonObject() => json.strictly((r) {
+    final template = decodePathTemplate(r.value('template'));
+    final fillsJson = r.value('fills');
+    final fills = {
+      for (final (:key, :value, where: _) in fillsJson.asObject().decodedFields(
+        decodePathSegment,
+      ))
+        key: value,
+    };
+    return template.fill(fills) ??
+        (throw JsonFieldException.at(
+          fillsJson.path,
+          const WantedPhrase("one fill for each of the template's holes"),
+        ));
+  }),
+  JsonList() ||
+  JsonNumber() ||
+  JsonBoolean() ||
+  JsonNull() => throw JsonFieldException.at(
+    json.path,
+    const WantedPhrase('a path, or a template and its fills'),
+  ),
+};

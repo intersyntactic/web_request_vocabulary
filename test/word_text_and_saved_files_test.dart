@@ -681,6 +681,93 @@ void main() {
       );
     });
 
+    test('a path template is filled once, and only the path is kept', () {
+      final json = {
+        ..._object(
+          WebFetch.readingWordText(
+            _origin,
+            path: _path,
+            window: _window(),
+          ).toJson(),
+        ),
+        'path': {
+          'template': '/v1.0/drives/d/items/f:/{name}.docx:/content',
+          'fills': {'name': 'Q3 report'},
+        },
+      };
+      final fetch = WebFetch.fromJson(_overTheWire(json));
+      expect(
+        fetch.path,
+        WebPath.parse('/v1.0/drives/d/items/f:/Q3%20report.docx:/content'),
+      );
+      expect(_object(fetch.toJson())['path'], fetch.path.toString());
+      expect(fetch.asRequest.path, fetch.path);
+    });
+
+    test('a fill that is not one plain segment refuses the whole fetch', () {
+      final base = _object(WebFetch(_origin, keep: BodyToKeep.none).toJson());
+      for (final name in [
+        '',
+        '.',
+        '..',
+        'a/b',
+        r'a\b',
+        'a:b',
+        'a\u0001b',
+        'a\u0085b',
+        'a\ud800b',
+      ]) {
+        expect(
+          () => WebFetch.fromJson(
+            JsonValue.parse({
+              ...base,
+              'path': {
+                'template': '/files/{name}.docx',
+                'fills': {'name': name},
+              },
+            }),
+          ),
+          throwsA(isA<JsonFieldException>()),
+          reason: 'fill ${jsonEncode(name)}',
+        );
+      }
+    });
+
+    test('fills must name exactly the template holes', () {
+      final base = _object(WebFetch(_origin, keep: BodyToKeep.none).toJson());
+      for (final fills in <Map<String, Object?>>[
+        {},
+        {'other': 'x'},
+        {'name': 'x', 'other': 'y'},
+      ]) {
+        expect(
+          () => WebFetch.fromJson(
+            JsonValue.parse({
+              ...base,
+              'path': {'template': '/files/{name}', 'fills': fills},
+            }),
+          ),
+          _refusing('path.fills'),
+        );
+      }
+      expect(
+        () => WebFetch.fromJson(
+          JsonValue.parse({
+            ...base,
+            'path': {
+              'template': 'no-leading-slash/{name}',
+              'fills': {'name': 'x'},
+            },
+          }),
+        ),
+        _refusing('path.template'),
+      );
+      expect(
+        () => WebFetch.fromJson(JsonValue.parse({...base, 'path': 3})),
+        _refusing('path'),
+      );
+    });
+
     test('an ordinary fetch writes no readAs', () {
       final json = WebFetch(_origin, keep: BodyToKeep.text).toJson();
       expect(_object(json).keys, isNot(contains('readAs')));

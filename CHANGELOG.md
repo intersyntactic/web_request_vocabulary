@@ -29,7 +29,17 @@ together.
   when the window doesn't fit the logbook.
 - `GrantedRequest.under` now returns null for either kind of request, so a
   flight director that knows nothing of them refuses them.
+- `WebFetch.fromJson` also reads `path` as `{"template": …, "fills": {…}}`,
+  for a tool that puts the model's file name into a path. Each fill is one
+  `PathSegment` and the template is filled with `PathTemplate.fill`, both
+  from is_web_address_vocabulary; any refusal refuses the whole fetch. The
+  fetch holds and writes only the resolved path.
+- `encodeSavesBodyToFile`/`decodeSavesBodyToFile` and
+  `encodeReadsWordText`/`decodeReadsWordText`, for a rule that holds its
+  consent whole.
 - New types: `Sha256` and `DocxModuleVersion`, each with `parse`.
+- On is_web_address_vocabulary ^0.4.3, which adds `PathSegment` and
+  `PathTemplate`; its existing checks are unchanged.
 
 ## 0.13.0
 

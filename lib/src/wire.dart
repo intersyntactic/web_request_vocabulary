@@ -38,17 +38,46 @@ ContentType decodeContentType(JsonValue json) =>
 Object? encodeRequestBody(RequestBody body) => {
   'text': body.text,
   'contentType': encodeContentType(body.contentType),
+  if (body.builtAs case final built?)
+    'builtAs': {
+      'kind': _BuiltAsKind.wordDocumentFromMarkdown.name,
+      'writerVersion': built.writerVersion.value,
+    },
 };
 
+/// The `kind` marker of a [RequestBody.builtAs] on the wire.
+enum _BuiltAsKind { wordDocumentFromMarkdown }
+
+/// A request body read back. With `builtAs`, it is a
+/// [RequestBody.wordDocument]: its content type must be
+/// [ContentType.wordDocument] and its text no more than
+/// [RequestBody.mostMarkdownBytes].
 RequestBody decodeRequestBody(JsonValue json) => readOrRefuse(
   json,
   DecodedValueKind.requestBody,
-  () => json.asObject().strictly(
-    (r) => RequestBody(
-      r.string('text'),
-      decodeContentType(r.value('contentType')),
-    ),
-  ),
+  () => json.asObject().strictly((r) {
+    final textJson = r.value('text');
+    final text = textJson.asString();
+    final contentTypeJson = r.value('contentType');
+    final contentType = decodeContentType(contentTypeJson);
+    final builtAsJson = r.valueOrNull('builtAs');
+    if (builtAsJson == null) return RequestBody(text, contentType);
+    final writerVersion = builtAsJson.asObject().strictly((b) {
+      b.oneOf('kind', _BuiltAsKind.values, (k) => k.name);
+      return b.parsed('writerVersion', DocxModuleVersion.parse, _versionWanted);
+    });
+    if (contentType != ContentType.wordDocument) {
+      throw JsonFieldException.at(
+        contentTypeJson.path,
+        const WantedPhrase('the Word document media type, for a built body'),
+      );
+    }
+    return RequestBody.wordDocument(text, writerVersion: writerVersion) ??
+        (throw JsonFieldException.at(
+          textJson.path,
+          const WantedPhrase('Markdown of at most 1048576 bytes in UTF-8'),
+        ));
+  }),
 );
 
 // ProposedRequest
@@ -110,6 +139,51 @@ ProposedRequest decodeProposedRequest(JsonValue json) => readOrRefuse(
   () => json.asObject().strictly(_proposedFrom),
 );
 
+/// A proposal as a tool's input holds one: as [decodeProposedRequest]
+/// reads it, but with `path` read by [decodePathOrFilledTemplate].
+ProposedRequest decodeToolProposedRequest(JsonValue json) => readOrRefuse(
+  json,
+  DecodedValueKind.proposedRequest,
+  () => json.asObject().strictly(
+    (r) => _proposedFrom(r, readPath: decodePathOrFilledTemplate),
+  ),
+);
+
+/// [json] as a path: a string, or a template filled with its `fills`, each
+/// read as one segment and keyed by the hole it fills. For a tool's input
+/// only: a request holds and writes only the path it resolves to.
+WebPath decodePathOrFilledTemplate(JsonValue json) => readOrRefuse(
+  json,
+  DecodedValueKind.pathOrTemplate,
+  () => _pathOrFilledTemplate(json),
+);
+
+WebPath _pathOrFilledTemplate(JsonValue json) => switch (json) {
+  JsonString() => decodeWebPath(json),
+  JsonObject() => json.strictly((r) {
+    final template = decodePathTemplate(r.value('template'));
+    final fillsJson = r.value('fills');
+    final fills = {
+      for (final (:key, :value, where: _) in fillsJson.asObject().decodedFields(
+        decodePathSegment,
+      ))
+        key: value,
+    };
+    return template.fill(fills) ??
+        (throw JsonFieldException.at(
+          fillsJson.path,
+          const WantedPhrase("one fill for each of the template's holes"),
+        ));
+  }),
+  JsonList() ||
+  JsonNumber() ||
+  JsonBoolean() ||
+  JsonNull() => throw JsonFieldException.at(
+    json.path,
+    DecodedValueKind.pathOrTemplate.phrase,
+  ),
+};
+
 // GrantedRequest
 
 Object? encodeGrantedRequest(GrantedRequest request) => {
@@ -120,6 +194,8 @@ Object? encodeGrantedRequest(GrantedRequest request) => {
     'savesToFile': encodeSavesBodyToFile(saves),
   if (request.readsWordText case final reads?)
     'readsWordText': encodeReadsWordText(reads),
+  if (request.buildsWordDocument case final builds?)
+    'buildsWordDocument': encodeBuildsWordDocument(builds),
 };
 
 /// A granted request read back, as a driver's service receives it: the
@@ -127,8 +203,9 @@ Object? encodeGrantedRequest(GrantedRequest request) => {
 /// under a prefix, covers the request itself, and a required `keeps` rule,
 /// which keeps JSON fields only of a request that keeps text. A request
 /// with `keepTo` needs `savesToFile` and one with `readAs` needs
-/// `readsWordText`, each with the `wholeBody` rule; either is refused on
-/// any other request.
+/// `readsWordText`, each with the `wholeBody` rule; one whose body has
+/// `builtAs` needs `buildsWordDocument`, with a `jsonFields` rule. Each is
+/// refused on any other request.
 GrantedRequest decodeGrantedRequest(JsonValue json) => readOrRefuse(
   json,
   DecodedValueKind.grantedRequest,
@@ -140,6 +217,25 @@ GrantedRequest decodeGrantedRequest(JsonValue json) => readOrRefuse(
     final proposed = _proposedFrom(r);
     final savesJson = r.valueOrNull('savesToFile');
     final readsJson = r.valueOrNull('readsWordText');
+    final buildsJson = r.valueOrNull('buildsWordDocument');
+    if (buildsJson != null) {
+      return _puttingWordDocument(
+        proposed,
+        (redirects, redirectsJson),
+        (keeps, keepsJson),
+        buildsJson,
+        savesJson ?? readsJson,
+      );
+    }
+    if (proposed.body case final body?
+        when body.builtAs != null || body.contentType.namesWordDocument) {
+      throw JsonFieldException.at(
+        json.path,
+        const WantedPhrase(
+          'a grant with buildsWordDocument, for a body built as a document',
+        ),
+      );
+    }
     if (savesJson != null || readsJson != null) {
       if (keeps != const KeepsWholeBody()) {
         throw JsonFieldException.at(
@@ -197,12 +293,16 @@ GrantedRequest decodeGrantedRequest(JsonValue json) => readOrRefuse(
   }),
 );
 
-/// The proposed fields [r] holds. `method`, `path` and `keep` may be
-/// absent; `account` and `body` may be absent or null.
-ProposedRequest _proposedFrom(RecordingJsonReader r) {
+/// The proposed fields [r] holds, its `path` read by [readPath]. `method`,
+/// `path` and `keep` may be absent; `account` and `body` may be absent or
+/// null.
+ProposedRequest _proposedFrom(
+  RecordingJsonReader r, {
+  WebPath Function(JsonValue) readPath = decodeWebPath,
+}) {
   final origin = decodeOrigin(r.value('origin'));
   final method = r.has('method') ? decodeMethod(r.value('method')) : Method.get;
-  final path = r.has('path') ? decodeWebPath(r.value('path')) : WebPath.root;
+  final path = r.has('path') ? readPath(r.value('path')) : WebPath.root;
   final account = r.parsedOrNull(
     'account',
     Account.parse,
@@ -284,6 +384,51 @@ Never _refusedGrant(
   );
 }
 
+/// A [GrantedRequest.puttingWordDocument] read back, refusing at the field
+/// that doesn't fit: another grant's consent, a rule other than
+/// `jsonFields` or one keeping `morePages`, a redirect rule other than
+/// `none`, or consent that doesn't cover the request.
+GrantedRequest _puttingWordDocument(
+  ProposedRequest proposed,
+  (RedirectRule, JsonValue) redirects,
+  (ResponseBodyRule, JsonValue) keeps,
+  JsonValue buildsJson,
+  JsonValue? otherConsentJson,
+) {
+  final (redirectRule, redirectsJson) = redirects;
+  final (bodyRule, keepsJson) = keeps;
+  if (otherConsentJson != null) {
+    throw JsonFieldException.at(
+      otherConsentJson.path,
+      const WantedPhrase('absent, since this grant builds a document'),
+    );
+  }
+  final builds = _decodeBuilds(buildsJson);
+  final fields = switch (bodyRule) {
+    final KeepsJsonFields fields when !fields.keepsWhetherMorePages => fields,
+    KeepsJsonFields() || KeepsWholeBody() => throw JsonFieldException.at(
+      keepsJson.path,
+      const WantedPhrase('a jsonFields rule without morePages'),
+    ),
+  };
+  if (redirectRule != const FollowsNoRedirect()) {
+    throw JsonFieldException.at(
+      redirectsJson.path,
+      const WantedPhrase('the none rule, for a grant that builds a document'),
+    );
+  }
+  return GrantedRequest.puttingWordDocument(
+        proposed,
+        redirectRule,
+        builds: builds,
+        keeps: fields,
+      ) ??
+      (throw JsonFieldException.at(
+        buildsJson.path,
+        const WantedPhrase('consent that fits this request'),
+      ));
+}
+
 /// Whether [proposed] has a window that [reads] covers.
 bool _readsFits(ProposedRequest proposed, JsonValue reads) =>
     switch (proposed.readAs) {
@@ -316,6 +461,28 @@ ReadsWordText decodeReadsWordText(JsonValue json) => readOrRefuse(
   json,
   DecodedValueKind.readsWordText,
   () => _decodeReads(json),
+);
+
+Object? encodeBuildsWordDocument(BuildsWordDocument builds) => {
+  'writerVersion': builds.writerVersion.value,
+};
+
+/// A rule's consent to build a Word document, read back: `writerVersion`,
+/// and nothing else.
+BuildsWordDocument decodeBuildsWordDocument(JsonValue json) => readOrRefuse(
+  json,
+  DecodedValueKind.buildsWordDocument,
+  () => _decodeBuilds(json),
+);
+
+BuildsWordDocument _decodeBuilds(JsonValue json) => json.asObject().strictly(
+  (r) => BuildsWordDocument.by(
+    writerVersion: r.parsed(
+      'writerVersion',
+      DocxModuleVersion.parse,
+      _versionWanted,
+    ),
+  ),
 );
 
 SavesBodyToFile _decodeSaves(JsonValue json) => json.asObject().strictly((r) {
@@ -677,6 +844,7 @@ Object? encodeWebResponse(WebResponse response) => {
       :final body,
       :final savedFile,
       :final wordTextCut,
+      :final builtDocument,
     ) =>
       {
         'outcome': _Outcome.successful.name,
@@ -692,15 +860,20 @@ Object? encodeWebResponse(WebResponse response) => {
           'wordTextCut': {
             'sha256': cut.sha256.hex,
             'totalChars': cut.totalChars,
+            'start': cut.start,
           },
+        if (builtDocument case final built?)
+          'builtDocument': _encodeBuilt(built),
       },
-    RedirectNotFollowedResponse(:final notFollowed) => {
+    RedirectNotFollowedResponse(:final notFollowed, :final builtDocument) => {
       'outcome': _Outcome.redirectNotFollowed.name,
       'notFollowed': encodeRedirectNotFollowed(notFollowed),
+      if (builtDocument case final built?) 'builtDocument': _encodeBuilt(built),
     },
-    UnsuccessfulResponse(:final refusedBecause) => {
+    UnsuccessfulResponse(:final refusedBecause, :final builtDocument) => {
       'outcome': _Outcome.unsuccessful.name,
       'refusedBecause': ?refusedBecause,
+      if (builtDocument case final built?) 'builtDocument': _encodeBuilt(built),
     },
   },
   'status': response.status.code,
@@ -743,6 +916,7 @@ WebResponse decodeWebResponse(JsonValue json) => readOrRefuse(
         },
         decodeRedirectNotFollowed(r.value('notFollowed')),
         redirects: redirects,
+        builtDocument: _builtOrNull(r),
       ),
       _Outcome.unsuccessful => UnsuccessfulResponse(
         switch (status) {
@@ -756,13 +930,14 @@ WebResponse decodeWebResponse(JsonValue json) => readOrRefuse(
         },
         refusedBecause: r.stringOrNull('refusedBecause'),
         redirects: redirects,
+        builtDocument: _builtOrNull(r),
       ),
     };
   }),
 );
 
-/// A 2xx response's own fields: `created` and `body`, or `savedFile`
-/// alone, or `wordTextCut` with an optional text `body`.
+/// A 2xx response's own fields: `created`, `body` and `builtDocument`, or
+/// `savedFile` alone, or `wordTextCut` with an optional text `body`.
 SuccessfulResponse _successful(
   RecordingJsonReader r,
   SuccessfulStatus status,
@@ -828,19 +1003,51 @@ SuccessfulResponse _successful(
     ),
     body: body,
     redirects: redirects,
+    builtDocument: _builtOrNull(r),
   );
 }
 
-/// A [WordTextCut] read back.
+Map<String, Object?> _encodeBuilt(BuiltWordDocument built) => {
+  'sha256': built.sha256.hex,
+  'sizeInBytes': built.sizeInBytes,
+  'writerVersion': built.writerVersion.value,
+};
+
+/// The [BuiltWordDocument] [r] holds under `builtDocument`, or null when
+/// it holds none.
+BuiltWordDocument? _builtOrNull(RecordingJsonReader r) {
+  final json = r.valueOrNull('builtDocument');
+  if (json == null) return null;
+  return json.asObject().strictly((b) {
+    final size = b.value('sizeInBytes');
+    return BuiltWordDocument.of(
+          sha256: b.parsed('sha256', Sha256.parse, _sha256Wanted),
+          sizeInBytes: size.asInteger(),
+          writerVersion: b.parsed(
+            'writerVersion',
+            DocxModuleVersion.parse,
+            _versionWanted,
+          ),
+        ) ??
+        (throw JsonFieldException.at(
+          size.path,
+          const WantedPhrase('a whole number, 0 or more'),
+        ));
+  });
+}
+
+/// A [WordTextCut] read back: `start` is required, and from 0 to
+/// `totalChars`.
 WordTextCut _decodeCut(JsonValue json) => json.asObject().strictly((c) {
-  final total = c.value('totalChars');
+  final start = c.value('start');
   return WordTextCut.of(
         sha256: c.parsed('sha256', Sha256.parse, _sha256Wanted),
-        totalChars: total.asInteger(),
+        totalChars: c.integer('totalChars'),
+        start: start.asInteger(),
       ) ??
       (throw JsonFieldException.at(
-        total.path,
-        const WantedPhrase('a whole number, 0 or more'),
+        start.path,
+        const WantedPhrase('a whole number from 0 to totalChars'),
       ));
 });
 

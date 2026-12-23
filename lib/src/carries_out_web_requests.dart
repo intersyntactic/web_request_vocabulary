@@ -49,13 +49,27 @@ import 'word_text_and_saved_files.dart';
 /// [ProposedRequest.keep] asks, it hands the 2xx body to the reader
 /// [ReadsWordText.readerVersion] names, and answers with
 /// [SuccessfulResponse.cutFromWordDocument]: the body's sha256, the
-/// document's length in characters, and at most [WordTextWindow.maxChars]
-/// characters from [WordTextWindow.offset], refusing a longer answer from
-/// the reader. When [WordTextWindow.cutFrom] names a different sha256 it
+/// document's length in characters, where the window starts, and at most
+/// [WordTextWindow.maxChars] characters from there, refusing a longer answer
+/// from the reader. [WordTextCut.start] is the reader's, and the driver
+/// checks it is [WordTextWindow.offset] or one past it, or the length when
+/// the offset is past the end. When [WordTextWindow.cutFrom] names a different sha256 it
 /// keeps no text, and a window too large to record is
 /// [SuccessfulResponse.cutTooLargeToRecord]. A reader that refuses, fails
 /// or isn't there is [StoppedPartway]. It reads a document under that grant
 /// alone.
+///
+/// Under [GrantedRequest.buildsWordDocument], it parses the body's
+/// Markdown with the writer [BuildsWordDocument.writerVersion] names,
+/// builds the .docx and sends those bytes as [ContentType.wordDocument],
+/// never [RequestBody.text] itself; it sends a body with a
+/// [RequestBody.builtAs] under that grant alone. Markdown the writer
+/// refuses, or a writer that fails or isn't there, is [NothingRan]: no byte
+/// was sent. Every [WebResponse] to it carries a [BuiltWordDocument] naming
+/// the bytes sent, and a 2xx body goes to the grant's [KeepsJsonFields] as
+/// any other. A [StoppedPartway] after sending carries none, so a writer
+/// version a rule names must build the same bytes from the same Markdown
+/// (no clock, no random ids), for the logged request to still name them.
 ///
 /// It follows a redirect only when [GrantedRequest.decide], given the count
 /// it has followed, returns a [FollowRedirect]. It fetches the hop's

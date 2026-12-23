@@ -1,5 +1,52 @@
 # Changelog
 
+## 0.13.2
+
+Adds, for r4's Word documents, the write: a PUT whose body is Markdown the
+driver builds into a .docx, which only a grant made for it can grant.
+Nothing existing changes, no enum or sealed type a caller switches on gains
+a case, and a message that uses none of it is written exactly as 0.13.1
+wrote it. A 0.13.1 reader refuses the new keys, so the programs that use
+them deploy together.
+
+- `RequestBody.wordDocument(markdown, writerVersion:)` is a body the driver
+  builds with the is_docx_module writer of that version, sent as the new
+  `ContentType.wordDocument`; the Markdown itself is never sent. It holds at
+  most `RequestBody.mostMarkdownBytes` (1 MiB in UTF-8), what the writer's
+  parser reads. Its `builtAs` is a `WordDocumentFromMarkdown`.
+- `GrantedRequest.puttingWordDocument` is the only grant for it, taking the
+  flight rule's `BuildsWordDocument.by(writerVersion:)`, which must name the
+  body's writer, and the rule's `KeepsJsonFields`, so no write grant keeps a
+  whole answer. It grants only a PUT that keeps text, with
+  `FollowsNoRedirect`, and never a rule that keeps whether there are more
+  pages. The grant carries the consent as `buildsWordDocument`.
+  `GrantedRequest.under` now returns null for a body with `builtAs`, and
+  for one whose content type is a Word document's without it, so text is
+  never sent labelled as one. Whether a PUT may replace an existing
+  document is the rule's path to decide: Graph replaces one unless the
+  query holds `@microsoft.graph.conflictBehavior=fail`.
+- `SuccessfulResponse`, `RedirectNotFollowedResponse` and
+  `UnsuccessfulResponse` take a `builtDocument`, a `BuiltWordDocument`
+  (sha256, size and writer version) naming the bytes sent: a 409 or a 3xx
+  still came after they went. A writer version a rule names must build the
+  same bytes from the same Markdown, so a request that stopped partway
+  still names what it sent.
+- `ChangingRequests.fromJson` reads `path` as `{"template": …, "fills":
+  {…}}` too, as `WebFetch.fromJson` does. A logged proposal still holds only
+  the path it resolves to.
+- `WordTextCut` gains a required `start`: where the window really begins,
+  which the reader may put one past the requested offset rather than split
+  an escape from what it escapes. `WordTextCut.of` takes it and returns
+  null unless 0 <= start <= totalChars, and the wire requires it. This
+  changes 0.13.1's API and wire in a patch, since nothing deployed writes or
+  reads a cut yet.
+- `encodeBuildsWordDocument`/`decodeBuildsWordDocument`, for a rule that
+  holds its consent whole.
+- `is_web_address_vocabulary` ^0.4.5, whose `PathSegment` allows a set of
+  characters rather than refusing a list, so a fill can't hold one that
+  NFKC folds to `/`, `:` or `..`, nor a `?` or `#` that would cut off a
+  query after its hole, such as `conflictBehavior=fail`.
+
 ## 0.13.1
 
 Adds, for r4's Word documents, two ways to fetch that only a grant made

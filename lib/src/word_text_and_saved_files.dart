@@ -24,7 +24,8 @@ final class Sha256 {
 }
 
 /// A release of is_docx_module, `major.minor.patch`, naming the reader that
-/// cuts a [WordTextWindow].
+/// cuts a [WordTextWindow] or the writer that builds a
+/// [RequestBody.wordDocument].
 final class DocxModuleVersion {
   const DocxModuleVersion._(this.value);
 
@@ -180,14 +181,68 @@ final class ReadsWordText {
 }
 
 /// What a window was cut from: the fetched bytes' [sha256] and how many
-/// characters of text the whole document holds, [totalChars].
+/// characters of text the whole document holds, [totalChars]; and where
+/// the window really starts, [start], which the reader may put one past the
+/// requested offset rather than split an escape from what it escapes.
 final class WordTextCut {
-  const WordTextCut._(this.sha256, this.totalChars);
+  const WordTextCut._(this.sha256, this.totalChars, this.start);
 
-  /// The cut, or null when [totalChars] is negative.
-  static WordTextCut? of({required Sha256 sha256, required int totalChars}) =>
-      totalChars >= 0 ? WordTextCut._(sha256, totalChars) : null;
+  /// The cut, or null unless 0 <= [start] <= [totalChars].
+  static WordTextCut? of({
+    required Sha256 sha256,
+    required int totalChars,
+    required int start,
+  }) => start >= 0 && start <= totalChars
+      ? WordTextCut._(sha256, totalChars, start)
+      : null;
 
   final Sha256 sha256;
   final int totalChars;
+
+  /// The position of the window's first character in the document's text:
+  /// the next window starts at [start] plus the kept text's length.
+  final int start;
+}
+
+// Building a Word document to send
+
+/// A flight rule's consent to build a Word document from a request's
+/// Markdown with the writer of [writerVersion] alone, and send it: what
+/// [GrantedRequest.puttingWordDocument] needs, and what the grant carries
+/// to the driver.
+final class BuildsWordDocument {
+  const BuildsWordDocument.by({required this.writerVersion});
+
+  final DocxModuleVersion writerVersion;
+
+  /// Whether [body] is one this consent covers: built from Markdown by the
+  /// same writer.
+  bool covers(RequestBody body) => body.builtAs?.writerVersion == writerVersion;
+
+  @override
+  bool operator ==(Object other) =>
+      other is BuildsWordDocument && other.writerVersion == writerVersion;
+
+  @override
+  int get hashCode => writerVersion.hashCode;
+}
+
+/// The Word document a granted [GrantedRequest.puttingWordDocument] built
+/// and sent: its bytes' [sha256], their [sizeInBytes], and the
+/// [writerVersion] that wrote them.
+final class BuiltWordDocument {
+  const BuiltWordDocument._(this.sha256, this.sizeInBytes, this.writerVersion);
+
+  /// The document, or null when [sizeInBytes] is negative.
+  static BuiltWordDocument? of({
+    required Sha256 sha256,
+    required int sizeInBytes,
+    required DocxModuleVersion writerVersion,
+  }) => sizeInBytes >= 0
+      ? BuiltWordDocument._(sha256, sizeInBytes, writerVersion)
+      : null;
+
+  final Sha256 sha256;
+  final int sizeInBytes;
+  final DocxModuleVersion writerVersion;
 }

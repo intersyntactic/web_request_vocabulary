@@ -1,5 +1,34 @@
 # Changelog
 
+## 0.13.1
+
+Adds, for r4's Word documents, two ways to fetch that only a grant made
+for them can grant. Nothing existing changes, no enum or sealed type gains a
+case, and a message that uses neither is written exactly as 0.13.0 wrote it.
+A 0.13.0 reader refuses the new keys, so the programs that use them deploy
+together.
+
+- `ProposedRequest.fetchingToFile` asks the driver to save the body to a
+  file named by its sha256. It keeps `BodyToKeep.none`, so a reader that
+  ignores `keepTo` keeps nothing. Only `GrantedRequest.savingToFile` grants
+  it, taking the flight rule's `SavesBodyToFile` (1 byte to 16 MiB), which
+  the grant carries as `savesToFile`. The response is
+  `SuccessfulResponse.savedToFile` with a `SavedFile`: sha256, size and the
+  site's content type, never the bytes or a path.
+- `ProposedRequest.readingWordText` and `WebFetch.readingWordText` ask for a
+  `WordTextWindow` of a Word document's text: offset, most characters, the
+  is_docx_module reader's version and, for paging, the sha256 an earlier
+  window came from. It keeps `BodyToKeep.text`, which a zip never is, so a
+  reader that ignores `readAs` keeps nothing. Only
+  `GrantedRequest.readingWordText` grants it, taking the rule's
+  `ReadsWordText`, which must allow at least the window's characters. The
+  response is `SuccessfulResponse.cutFromWordDocument`, with a `WordTextCut`
+  (sha256 and the document's length) and the text, or no text when the
+  document is no longer the one `cutFrom` names.
+- `GrantedRequest.under` now returns null for either kind of request, so a
+  flight director that knows nothing of them refuses them.
+- New types: `Sha256` and `DocxModuleVersion`, each with `parse`.
+
 ## 0.13.0
 
 On is_account_vocabulary ^0.2.0, which replaces is_sign_in_vocabulary:

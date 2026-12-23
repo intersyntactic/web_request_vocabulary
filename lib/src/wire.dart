@@ -7,6 +7,7 @@ import 'package:is_web_address_vocabulary/is_web_address_vocabulary.dart';
 import 'json_fields_to_keep.dart';
 import 'refusal_boundary.dart';
 import 'web.dart';
+import 'word_text_and_saved_files.dart';
 
 // Every public decoder takes a [JsonValue] and reads it through
 // readOrRefuse, so a refusal is a JsonFieldException naming the field by
@@ -61,7 +62,44 @@ Map<String, Object?> _proposedMap(ProposedRequest request) => {
   'account': request.account == null ? null : encodeAccount(request.account!),
   if (request.body case final body?) 'body': encodeRequestBody(body),
   if (request.keep != BodyToKeep.none) 'keep': encodeBodyToKeep(request.keep),
+  if (request.keepTo != null) 'keepTo': _KeepToName.fileByHash.name,
+  if (request.readAs case final window?) 'readAs': encodeWordTextWindow(window),
 };
+
+/// The `keepTo` marker of a [FileByHash] on the wire.
+enum _KeepToName { fileByHash }
+
+Object? encodeWordTextWindow(WordTextWindow window) => {
+  'offset': window.offset,
+  'maxChars': window.maxChars,
+  'readerVersion': window.readerVersion.value,
+  'cutFrom': ?window.cutFrom?.hex,
+};
+
+/// A window read back: `cutFrom` may be absent, and nothing else.
+WordTextWindow decodeWordTextWindow(JsonValue json) => readOrRefuse(
+  json,
+  DecodedValueKind.wordTextWindow,
+  () => json.asObject().strictly(
+    (r) =>
+        WordTextWindow.of(
+          offset: r.integer('offset'),
+          maxChars: r.integer('maxChars'),
+          readerVersion: r.parsed(
+            'readerVersion',
+            DocxModuleVersion.parse,
+            const WantedPhrase('a version, major.minor.patch'),
+          ),
+          cutFrom: r.parsedOrNull('cutFrom', Sha256.parse, _sha256Wanted),
+        ) ??
+        (throw JsonFieldException.at(
+          json.path,
+          const WantedPhrase(
+            'an offset of 0 or more and maxChars of 1 or more',
+          ),
+        )),
+  ),
+);
 
 /// A proposal read back. Any field it doesn't read is refused, a grant's
 /// `redirects` and `keeps` included: only the airlock grants, so a
@@ -78,12 +116,19 @@ Object? encodeGrantedRequest(GrantedRequest request) => {
   ..._proposedMap(request.proposed),
   'redirects': encodeRedirectRule(request.redirects),
   'keeps': encodeResponseBodyRule(request.keeps),
+  if (request.savesToFile case final saves?)
+    'savesToFile': {'mostBytes': saves.mostBytes},
+  if (request.readsWordText case final reads?)
+    'readsWordText': {'mostChars': reads.mostChars},
 };
 
 /// A granted request read back, as a driver's service receives it: the
 /// proposed fields, a required `redirects` rule, which, when it stays
 /// under a prefix, covers the request itself, and a required `keeps` rule,
-/// which keeps JSON fields only of a request that keeps text.
+/// which keeps JSON fields only of a request that keeps text. A request
+/// with `keepTo` needs `savesToFile` and one with `readAs` needs
+/// `readsWordText`, each with the `wholeBody` rule; either is refused on
+/// any other request.
 GrantedRequest decodeGrantedRequest(JsonValue json) => readOrRefuse(
   json,
   DecodedValueKind.grantedRequest,
@@ -93,10 +138,51 @@ GrantedRequest decodeGrantedRequest(JsonValue json) => readOrRefuse(
     final redirects = decodeRedirectRule(redirectsJson);
     final keeps = decodeResponseBodyRule(keepsJson);
     final proposed = _proposedFrom(r);
-    if (GrantedRequest.under(proposed, redirects, keeps: keeps)
-        case final granted?) {
-      return granted;
+    final savesJson = r.valueOrNull('savesToFile');
+    final readsJson = r.valueOrNull('readsWordText');
+    if (savesJson != null || readsJson != null) {
+      if (keeps != const KeepsWholeBody()) {
+        throw JsonFieldException.at(
+          keepsJson.path,
+          const WantedPhrase('the wholeBody rule'),
+        );
+      }
+      if (savesJson != null && readsJson != null) {
+        throw JsonFieldException.at(
+          readsJson.path,
+          const WantedPhrase('absent, since this grant saves to a file'),
+        );
+      }
     }
+    final granted = switch ((savesJson, readsJson)) {
+      (final saves?, _) =>
+        GrantedRequest.savingToFile(
+              proposed,
+              redirects,
+              saves: _decodeSaves(saves),
+            ) ??
+            _refusedGrant(saves, redirectsJson, proposed.keepTo == null),
+      (_, final reads?) =>
+        GrantedRequest.readingWordText(
+              proposed,
+              redirects,
+              reads: _decodeReads(reads),
+            ) ??
+            _refusedGrant(reads, redirectsJson, !_readsFits(proposed, reads)),
+      (null, null) when proposed.keepTo != null || proposed.readAs != null =>
+        throw JsonFieldException.at(
+          json.path,
+          proposed.keepTo != null
+              ? const WantedPhrase(
+                  'a grant with savesToFile, for a request with keepTo',
+                )
+              : const WantedPhrase(
+                  'a grant with readsWordText, for a request with readAs',
+                ),
+        ),
+      (null, null) => GrantedRequest.under(proposed, redirects, keeps: keeps),
+    };
+    if (granted != null) return granted;
     // Names the rule under() refused, for whoever reads the message.
     if (keeps.pairsWith(proposed.keep)) {
       throw JsonFieldException.at(
@@ -124,9 +210,35 @@ ProposedRequest _proposedFrom(RecordingJsonReader r) {
   );
   final bodyJson = r.valueOrNull('body');
   final body = bodyJson == null ? null : decodeRequestBody(bodyJson);
-  final keep = r.has('keep')
-      ? decodeBodyToKeep(r.value('keep'))
-      : BodyToKeep.none;
+  final keepJson = r.valueOrNull('keep');
+  final keep = keepJson == null ? BodyToKeep.none : decodeBodyToKeep(keepJson);
+  final keepToJson = r.valueOrNull('keepTo');
+  final readAsJson = r.valueOrNull('readAs');
+  if (keepToJson != null || readAsJson != null) {
+    if (bodyJson != null) {
+      throw JsonFieldException.at(
+        bodyJson.path,
+        const WantedPhrase('absent, since a GET carries no body'),
+      );
+    }
+    if (keepToJson != null) {
+      return _fetchToFile(
+        origin,
+        path,
+        account,
+        method,
+        (keep, keepJson),
+        keepToJson,
+        readAsJson,
+      );
+    }
+    if (readAsJson != null) {
+      return _readingWordText(origin, path, account, method, (
+        keep,
+        keepJson,
+      ), readAsJson);
+    }
+  }
   switch (method.changing) {
     case final changing?:
       return ProposedRequest.change(
@@ -151,6 +263,127 @@ ProposedRequest _proposedFrom(RecordingJsonReader r) {
         keep: keep,
       );
   }
+}
+
+/// Names what a dedicated grant refused: its own consent field when
+/// [consentDoesNotFit], otherwise the redirect rule.
+Never _refusedGrant(
+  JsonValue consent,
+  JsonValue redirectsJson,
+  bool consentDoesNotFit,
+) {
+  if (consentDoesNotFit) {
+    throw JsonFieldException.at(
+      consent.path,
+      const WantedPhrase('consent that fits this request'),
+    );
+  }
+  throw JsonFieldException.at(
+    redirectsJson.path,
+    const WantedPhrase('a rule this request can be granted under'),
+  );
+}
+
+/// Whether [proposed] has a window that [reads] covers.
+bool _readsFits(ProposedRequest proposed, JsonValue reads) =>
+    switch (proposed.readAs) {
+      final window? => window.maxChars <= _decodeReads(reads).mostChars,
+      null => false,
+    };
+
+SavesBodyToFile _decodeSaves(JsonValue json) => json.asObject().strictly((r) {
+  final most = r.value('mostBytes');
+  return SavesBodyToFile.upTo(most.asInteger()) ??
+      (throw JsonFieldException.at(
+        most.path,
+        const WantedPhrase('a whole number from 1 to 16777216'),
+      ));
+});
+
+ReadsWordText _decodeReads(JsonValue json) => json.asObject().strictly((r) {
+  final most = r.value('mostChars');
+  return ReadsWordText.upTo(most.asInteger()) ??
+      (throw JsonFieldException.at(
+        most.path,
+        const WantedPhrase('a whole number, 1 or more'),
+      ));
+});
+
+/// A [ProposedRequest.fetchingToFile] read back: a GET keeping nothing,
+/// with no `readAs`.
+ProposedRequest _fetchToFile(
+  Origin origin,
+  WebPath path,
+  Account? account,
+  Method method,
+  (BodyToKeep, JsonValue?) keep,
+  JsonValue keepToJson,
+  JsonValue? readAsJson,
+) {
+  final (kept, keptJson) = keep;
+  if (readAsJson != null) {
+    throw JsonFieldException.at(
+      readAsJson.path,
+      const WantedPhrase(
+        'absent, since a request saved to a file keeps no text',
+      ),
+    );
+  }
+  if (method != Method.get) {
+    throw JsonFieldException.at(
+      keepToJson.path,
+      const WantedPhrase('absent, since only a GET saves to a file'),
+    );
+  }
+  keepToJson.asParsed(
+    (s) => _KeepToName.values.asNameMap()[s],
+    const WantedPhrase('"fileByHash"'),
+  );
+  if (keptJson != null && kept != BodyToKeep.none) {
+    throw JsonFieldException.at(
+      keptJson.path,
+      const WantedPhrase(
+        'absent, since a request saved to a file keeps nothing',
+      ),
+    );
+  }
+  return ProposedRequest.fetchingToFile(origin, path: path, account: account);
+}
+
+/// A [ProposedRequest.readingWordText] read back: a GET keeping text.
+ProposedRequest _readingWordText(
+  Origin origin,
+  WebPath path,
+  Account? account,
+  Method method,
+  (BodyToKeep, JsonValue?) keep,
+  JsonValue readAsJson,
+) {
+  final (kept, keptJson) = keep;
+  if (method != Method.get) {
+    throw JsonFieldException.at(
+      readAsJson.path,
+      const WantedPhrase('absent, since only a GET reads a document'),
+    );
+  }
+  if (kept != BodyToKeep.text) {
+    if (keptJson != null) {
+      throw JsonFieldException.at(
+        keptJson.path,
+        const WantedPhrase('"text", since a Word document is read as text'),
+      );
+    }
+    throw JsonFieldException.at(
+      readAsJson.path,
+      const WantedPhrase('absent, since this request keeps no text'),
+    );
+  }
+  return ProposedRequest.readingWordText(
+    origin,
+    path: path,
+    account: account,
+    window: decodeWordTextWindow(readAsJson),
+  );
 }
 
 // RedirectRule
@@ -411,11 +644,28 @@ enum _Outcome { successful, redirectNotFollowed, unsuccessful }
 
 Object? encodeWebResponse(WebResponse response) => {
   ...switch (response) {
-    SuccessfulResponse(:final created, :final body) => {
-      'outcome': _Outcome.successful.name,
-      'created': ?created?.value,
-      if (body is! NoBody) 'body': encodeResponseBody(body),
-    },
+    SuccessfulResponse(
+      :final created,
+      :final body,
+      :final savedFile,
+      :final wordTextCut,
+    ) =>
+      {
+        'outcome': _Outcome.successful.name,
+        'created': ?created?.value,
+        if (body is! NoBody) 'body': encodeResponseBody(body),
+        if (savedFile case final file?)
+          'savedFile': {
+            'sha256': file.sha256.hex,
+            'sizeInBytes': file.sizeInBytes,
+            'contentType': ?file.contentType?.value,
+          },
+        if (wordTextCut case final cut?)
+          'wordTextCut': {
+            'sha256': cut.sha256.hex,
+            'totalChars': cut.totalChars,
+          },
+      },
     RedirectNotFollowedResponse(:final notFollowed) => {
       'outcome': _Outcome.redirectNotFollowed.name,
       'notFollowed': encodeRedirectNotFollowed(notFollowed),
@@ -444,26 +694,15 @@ WebResponse decodeWebResponse(JsonValue json) => readOrRefuse(
       null => const <Origin>[],
     };
     return switch (outcome) {
-      _Outcome.successful => SuccessfulResponse(
-        switch (status) {
-          final SuccessfulStatus s => s,
-          RedirectStatus() ||
-          UnsuccessfulStatus() ||
-          null => throw JsonFieldException.at(
-            statusJson.path,
-            const WantedPhrase('a 2xx status'),
-          ),
-        },
-        created: r.parsedOrNull(
-          'created',
-          CreatedId.parse,
-          const WantedPhrase('a created id'),
+      _Outcome.successful => _successful(r, switch (status) {
+        final SuccessfulStatus s => s,
+        RedirectStatus() ||
+        UnsuccessfulStatus() ||
+        null => throw JsonFieldException.at(
+          statusJson.path,
+          const WantedPhrase('a 2xx status'),
         ),
-        body: r.has('body')
-            ? decodeResponseBody(r.value('body'))
-            : const NoBody(),
-        redirects: redirects,
-      ),
+      }, redirects),
       _Outcome.redirectNotFollowed => RedirectNotFollowedResponse(
         switch (status) {
           final RedirectStatus s => s,
@@ -493,6 +732,75 @@ WebResponse decodeWebResponse(JsonValue json) => readOrRefuse(
     };
   }),
 );
+
+/// A 2xx response's own fields: `created` and `body`, or `savedFile`
+/// alone, or `wordTextCut` with an optional text `body`.
+SuccessfulResponse _successful(
+  RecordingJsonReader r,
+  SuccessfulStatus status,
+  List<Origin> redirects,
+) {
+  if (r.valueOrNull('savedFile') case final fileJson?) {
+    return SuccessfulResponse.savedToFile(
+      status,
+      fileJson.asObject().strictly((f) {
+        final size = f.value('sizeInBytes');
+        return SavedFile.of(
+              sha256: f.parsed('sha256', Sha256.parse, _sha256Wanted),
+              sizeInBytes: size.asInteger(),
+              contentType: f.parsedOrNull(
+                'contentType',
+                ContentType.parse,
+                const WantedPhrase('a media type'),
+              ),
+            ) ??
+            (throw JsonFieldException.at(
+              size.path,
+              const WantedPhrase('a whole number from 0 to 16777216'),
+            ));
+      }),
+      redirects: redirects,
+    );
+  }
+  final bodyJson = r.valueOrNull('body');
+  final body = bodyJson == null ? const NoBody() : decodeResponseBody(bodyJson);
+  if (r.valueOrNull('wordTextCut') case final cutJson?) {
+    if (bodyJson != null && body is! TextBody) {
+      throw JsonFieldException.at(
+        bodyJson.path,
+        const WantedPhrase('a text body, or absent'),
+      );
+    }
+    return SuccessfulResponse.cutFromWordDocument(
+      status,
+      cutJson.asObject().strictly((c) {
+        final total = c.value('totalChars');
+        return WordTextCut.of(
+              sha256: c.parsed('sha256', Sha256.parse, _sha256Wanted),
+              totalChars: total.asInteger(),
+            ) ??
+            (throw JsonFieldException.at(
+              total.path,
+              const WantedPhrase('a whole number, 0 or more'),
+            ));
+      }),
+      text: body is TextBody ? body : null,
+      redirects: redirects,
+    );
+  }
+  return SuccessfulResponse(
+    status,
+    created: r.parsedOrNull(
+      'created',
+      CreatedId.parse,
+      const WantedPhrase('a created id'),
+    ),
+    body: body,
+    redirects: redirects,
+  );
+}
+
+const _sha256Wanted = WantedPhrase('a sha256 in lowercase hex');
 
 // RedirectNotFollowed
 

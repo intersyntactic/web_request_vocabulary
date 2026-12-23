@@ -1,6 +1,7 @@
 import 'package:is_outcome_vocabulary/is_outcome_vocabulary.dart';
 
 import 'web.dart';
+import 'word_text_and_saved_files.dart';
 
 /// Reaches the world: carries out granted requests. Holds each account's
 /// secret and applies it, so the airlock decides a [ProposedRequest]
@@ -35,6 +36,23 @@ import 'web.dart';
 /// [BytesBody], and keeps every status, created id and redirect. That is
 /// not [StoppedPartway]: the request ran. A [BodyNotKept] is never
 /// swapped: it is already small, and it says why the body isn't there.
+///
+/// Under [GrantedRequest.savesToFile], it saves the 2xx body to a file
+/// named by the body's sha256 and answers with
+/// [SuccessfulResponse.savedToFile], never with the bytes or the file's
+/// place. It stops at [SavesBodyToFile.mostBytes] or its own limit,
+/// whichever is smaller, and a body past either, or one its store has no
+/// room for, is [StoppedPartway]. It saves a file under that grant alone,
+/// never because [ProposedRequest.keepTo] asks.
+///
+/// Under [GrantedRequest.readsWordText], it hands the 2xx body to the
+/// reader [WordTextWindow.readerVersion] names, and answers with
+/// [SuccessfulResponse.cutFromWordDocument]: the body's sha256, the
+/// document's length in characters, and at most [WordTextWindow.maxChars]
+/// characters from [WordTextWindow.offset], refusing a longer answer from
+/// the reader. When [WordTextWindow.cutFrom] names a different sha256 it
+/// keeps no text. A reader that refuses, fails or isn't there is
+/// [StoppedPartway]. It reads a document under that grant alone.
 ///
 /// It follows a redirect only when [GrantedRequest.decide], given the count
 /// it has followed, returns a [FollowRedirect]. It fetches the hop's

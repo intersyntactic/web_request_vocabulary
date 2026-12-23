@@ -384,6 +384,7 @@ void main() {
         'decodeMethod',
         'decodeContentType',
         'decodeRequestBody',
+        'decodeWordTextWindow',
         'decodeProposedRequest',
         'decodeGrantedRequest',
         'decodeRedirectRule',

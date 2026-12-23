@@ -20,7 +20,8 @@ enum DecodedValueKind {
   redirectNotFollowed(WantedPhrase('a redirect not followed')),
   creationReadingRule(WantedPhrase('a creation reading rule')),
   changingRequests(WantedPhrase('requests that change something')),
-  webFetch(WantedPhrase('a web fetch'));
+  webFetch(WantedPhrase('a web fetch')),
+  wordTextWindow(WantedPhrase('a Word text window'));
 
   const DecodedValueKind(this.phrase);
 

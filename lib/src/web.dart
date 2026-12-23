@@ -2,6 +2,7 @@ import 'dart:convert';
 import 'dart:typed_data';
 
 import 'package:checked_json/checked_json.dart';
+import 'package:is_content_id/is_content_id.dart';
 import 'package:is_account_vocabulary/is_account_vocabulary.dart';
 import 'package:is_trajectory_os_user_vocabulary/is_trajectory_os_user_vocabulary.dart';
 import 'package:is_web_address_vocabulary/is_web_address_vocabulary.dart';
@@ -117,7 +118,7 @@ final class TextRequestBody extends RequestBody {
 final class BuiltFile extends RequestBody {
   const BuiltFile(this.sha256, this.contentType);
 
-  final Sha256 sha256;
+  final ObjectId sha256;
 
   @override
   final ContentType contentType;

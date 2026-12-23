@@ -1,6 +1,7 @@
 import 'dart:convert';
 
 import 'package:checked_json/checked_json.dart';
+import 'package:is_content_id/is_content_id.dart';
 import 'package:is_trajectory_os_user_vocabulary/is_trajectory_os_user_vocabulary.dart';
 import 'package:is_web_address_vocabulary/is_web_address_vocabulary.dart';
 import 'package:is_web_request_vocabulary/is_web_request_vocabulary.dart';
@@ -37,8 +38,8 @@ final _unexpectedKey = throwsA(
 
 final _origin = Origin.parse('https://graph.example.com')!;
 final _path = WebPath.parse('/v1.0/drives/d/items/i/content')!;
-final _hash = Sha256.parse('a' * 64)!;
-final _otherHash = Sha256.parse('b' * 64)!;
+final _hash = ObjectId.parse('a' * 64)!;
+final _otherHash = ObjectId.parse('b' * 64)!;
 final _ok = switch (ResponseStatus.parse(200)) {
   final SuccessfulStatus s => s,
   _ => fail('200 is successful'),
@@ -89,16 +90,19 @@ GrantedRequest _saving() => GrantedRequest.savingToFile(
 )!;
 
 void main() {
-  group('Sha256', () {
+  group('ObjectId', () {
     test('is 64 lowercase hex characters', () {
-      expect(Sha256.parse('0123456789abcdef' * 4)?.hex, '0123456789abcdef' * 4);
+      expect(
+        ObjectId.parse('0123456789abcdef' * 4)?.hex,
+        '0123456789abcdef' * 4,
+      );
       for (final bad in ['A' * 64, 'a' * 63, 'a' * 65, 'g' * 64, '']) {
-        expect(Sha256.parse(bad), isNull, reason: bad);
+        expect(ObjectId.parse(bad), isNull, reason: bad);
       }
     });
 
     test('equal digests are equal', () {
-      expect(Sha256.parse('c' * 64), Sha256.parse('c' * 64));
+      expect(ObjectId.parse('c' * 64), ObjectId.parse('c' * 64));
       expect(_hash, isNot(_otherHash));
     });
   });

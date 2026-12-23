@@ -45,7 +45,12 @@ body becomes a closed set.
   `SuccessfulResponse.cutFromBody` and `cutTooLargeToRecord`, with their
   codecs and wire keys.
 - Kept: `ProposedRequest.fetchingToFile`, `FileByHash`, `SavesBodyToFile`,
-  `SavedFile`, `Sha256` and path templates.
+  `SavedFile` and path templates.
+- A file is named by is_content_id's `ObjectId`, the same name
+  program_request_vocabulary uses for it, in place of this package's own
+  `Sha256`, which is removed. Its text, 64 lowercase hex characters, is
+  unchanged on the wire. `BuiltFile.sha256` and `SavedFile.sha256` are
+  `ObjectId`s.
 
 
 ## 0.13.2

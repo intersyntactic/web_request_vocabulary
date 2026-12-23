@@ -1,6 +1,7 @@
 import 'dart:convert';
 
 import 'package:checked_json/checked_json.dart';
+import 'package:is_content_id/is_content_id.dart';
 import 'package:is_account_vocabulary/is_account_vocabulary.dart';
 import 'package:is_trajectory_os_user_vocabulary/is_trajectory_os_user_vocabulary.dart';
 import 'package:is_web_address_vocabulary/is_web_address_vocabulary.dart';
@@ -56,7 +57,7 @@ RequestBody decodeRequestBody(JsonValue json) => readOrRefuse(
     final contentType = decodeContentType(r.value('contentType'));
     if (r.valueOrNull('builtFile') case final fileJson?) {
       return BuiltFile(
-        fileJson.asParsed(Sha256.parse, _sha256Wanted),
+        fileJson.asParsed(ObjectId.parse, _sha256Wanted),
         contentType,
       );
     }
@@ -813,7 +814,7 @@ SuccessfulResponse _successful(
       fileJson.asObject().strictly((f) {
         final size = f.value('sizeInBytes');
         return SavedFile.of(
-              sha256: f.parsed('sha256', Sha256.parse, _sha256Wanted),
+              sha256: f.parsed('sha256', ObjectId.parse, _sha256Wanted),
               sizeInBytes: size.asInteger(),
               contentType: f.parsedOrNull(
                 'contentType',

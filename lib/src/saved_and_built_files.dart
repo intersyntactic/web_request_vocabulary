@@ -1,27 +1,6 @@
+import 'package:is_content_id/is_content_id.dart';
+
 import 'web.dart';
-
-/// A sha256 digest written as 64 lowercase hexadecimal characters.
-final class Sha256 {
-  const Sha256._(this.hex);
-
-  /// [raw] as a digest, or null unless it is exactly 64 characters of
-  /// `0-9` and `a-f`.
-  static Sha256? parse(String raw) =>
-      _lowercaseHex.hasMatch(raw) ? Sha256._(raw) : null;
-
-  static final _lowercaseHex = RegExp(r'^[0-9a-f]{64}$');
-
-  final String hex;
-
-  @override
-  bool operator ==(Object other) => other is Sha256 && other.hex == hex;
-
-  @override
-  int get hashCode => hex.hashCode;
-
-  @override
-  String toString() => hex;
-}
 
 // Saving a fetched body to a file
 
@@ -73,14 +52,14 @@ final class SavedFile {
   /// The file, or null when [sizeInBytes] is negative or over
   /// [SavesBodyToFile.largestCap].
   static SavedFile? of({
-    required Sha256 sha256,
+    required ObjectId sha256,
     required int sizeInBytes,
     ContentType? contentType,
   }) => sizeInBytes >= 0 && sizeInBytes <= SavesBodyToFile.largestCap
       ? SavedFile._(sha256, sizeInBytes, contentType)
       : null;
 
-  final Sha256 sha256;
+  final ObjectId sha256;
   final int sizeInBytes;
   final ContentType? contentType;
 }

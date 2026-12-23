@@ -631,6 +631,68 @@ void main() {
     });
   });
 
+  group('WebFetch.toFile', () {
+    test('asks to save the body, and keeps nothing', () {
+      final fetch = WebFetch.toFile(_origin, path: _path);
+      expect(fetch.keep, BodyToKeep.none);
+      expect(fetch.keepTo, const FileByHash());
+      final request = fetch.asRequest;
+      expect(request.keepTo, const FileByHash());
+      expect(request.method, Method.get);
+      expect(
+        GrantedRequest.savingToFile(
+          request,
+          const FollowsNoRedirect(),
+          saves: _saves,
+          suit: _suit,
+        ),
+        isNotNull,
+      );
+      expect(WebFetch(_origin, keep: BodyToKeep.text).keepTo, isNull);
+    });
+
+    test('round-trips, and an ordinary fetch writes no keepTo', () {
+      final json = WebFetch.toFile(_origin, path: _path).toJson();
+      expect(_object(json)['keepTo'], 'fileByHash');
+      final back = WebFetch.fromJson(_overTheWire(json));
+      expect(back.keepTo, const FileByHash());
+      expect(back.path, _path);
+      expect(
+        _object(WebFetch(_origin, keep: BodyToKeep.text).toJson()).keys,
+        isNot(contains('keepTo')),
+      );
+    });
+
+    test('keepTo is refused beside a kept body, or as anything else', () {
+      final json = WebFetch.toFile(_origin, path: _path).toJson();
+      expect(
+        () => WebFetch.fromJson(_with(json, {'keep': 'text'})),
+        _refusing('keep'),
+      );
+      expect(
+        () => WebFetch.fromJson(_with(json, {'keepTo': 'somewhere'})),
+        _refusing('keepTo'),
+      );
+    });
+
+    test('a template path fills as for any fetch', () {
+      final fetch = WebFetch.fromJson(
+        _overTheWire({
+          ..._object(WebFetch.toFile(_origin).toJson()),
+          'path': {
+            'template': '/v1.0/drives/d/items/f:/{name}.docx:/content',
+            'fills': {'name': 'Q3 report'},
+          },
+        }),
+      );
+      expect(
+        fetch.asRequest.path,
+        WebPath.parse('/v1.0/drives/d/items/f:/Q3%20report.docx:/content'),
+      );
+      expect(fetch.asRequest.keepTo, const FileByHash());
+    });
+  });
+
   group('path templates', () {
     test('a fetch fills its template once, and keeps only the path', () {
       final json = {

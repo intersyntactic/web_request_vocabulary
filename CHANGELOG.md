@@ -44,6 +44,10 @@ body becomes a closed set.
   `GrantedRequest.readingText`, `ProposedRequest.readAs`,
   `SuccessfulResponse.cutFromBody` and `cutTooLargeToRecord`, with their
   codecs and wire keys.
+- `WebFetch.toFile(origin, {path, account})` is a tool's fetch whose body
+  is saved to a file, the way a model's fetch action reaches
+  `ProposedRequest.fetchingToFile`. On the wire it is a fetch with
+  `keepTo: "fileByHash"`, which needs `keep` to be `none`.
 - Kept: `ProposedRequest.fetchingToFile`, `FileByHash`, `SavesBodyToFile`,
   `SavedFile` and path templates.
 - A file is named by is_content_id's `ObjectId`, the same name

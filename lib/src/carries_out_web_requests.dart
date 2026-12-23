@@ -56,7 +56,6 @@ import 'word_text_and_saved_files.dart';
 /// [SuccessfulResponse.cutTooLargeToRecord]. A reader that refuses, fails
 /// or isn't there is [StoppedPartway]. It reads a document under that grant
 /// alone.
-
 ///
 /// Under [GrantedRequest.buildsWordDocument], it parses the body's
 /// Markdown with the writer [BuildsWordDocument.writerVersion] names,
@@ -64,9 +63,11 @@ import 'word_text_and_saved_files.dart';
 /// never [RequestBody.text] itself; it sends a body with a
 /// [RequestBody.builtAs] under that grant alone. Markdown the writer
 /// refuses, or a writer that fails or isn't there, is [NothingRan]: no byte
-/// was sent. The answer, a [SuccessfulResponse] or an
-/// [UnsuccessfulResponse], carries a [BuiltWordDocument] naming the bytes
-/// sent, and a 2xx body goes to the grant's [KeepsJsonFields] as any other.
+/// was sent. Every [WebResponse] to it carries a [BuiltWordDocument] naming
+/// the bytes sent, and a 2xx body goes to the grant's [KeepsJsonFields] as
+/// any other. A [StoppedPartway] after sending carries none; the writer
+/// builds the same bytes from the same Markdown, so the logged request
+/// still names them.
 ///
 /// It follows a redirect only when [GrantedRequest.decide], given the count
 /// it has followed, returns a [FollowRedirect]. It fetches the hop's

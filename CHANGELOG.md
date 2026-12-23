@@ -21,9 +21,10 @@ them deploy together.
   `FollowsNoRedirect`, and never a rule that keeps whether there are more
   pages. The grant carries the consent as `buildsWordDocument`.
   `GrantedRequest.under` now returns null for a body with `builtAs`.
-- `SuccessfulResponse` and `UnsuccessfulResponse` take a `builtDocument`, a
-  `BuiltWordDocument` (sha256, size and writer version) naming the bytes
-  sent: a 409 for a name already taken still came after they went.
+- `SuccessfulResponse`, `RedirectNotFollowedResponse` and
+  `UnsuccessfulResponse` take a `builtDocument`, a `BuiltWordDocument`
+  (sha256, size and writer version) naming the bytes sent: a 409 for a name
+  already taken, or a 3xx, still came after they went.
 - `ChangingRequests.fromJson` reads `path` as `{"template": …, "fills":
   {…}}` too, as `WebFetch.fromJson` does. A logged proposal still holds only
   the path it resolves to.

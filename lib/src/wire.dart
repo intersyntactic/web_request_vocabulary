@@ -863,9 +863,10 @@ Object? encodeWebResponse(WebResponse response) => {
         if (builtDocument case final built?)
           'builtDocument': _encodeBuilt(built),
       },
-    RedirectNotFollowedResponse(:final notFollowed) => {
+    RedirectNotFollowedResponse(:final notFollowed, :final builtDocument) => {
       'outcome': _Outcome.redirectNotFollowed.name,
       'notFollowed': encodeRedirectNotFollowed(notFollowed),
+      if (builtDocument case final built?) 'builtDocument': _encodeBuilt(built),
     },
     UnsuccessfulResponse(:final refusedBecause, :final builtDocument) => {
       'outcome': _Outcome.unsuccessful.name,
@@ -913,6 +914,7 @@ WebResponse decodeWebResponse(JsonValue json) => readOrRefuse(
         },
         decodeRedirectNotFollowed(r.value('notFollowed')),
         redirects: redirects,
+        builtDocument: _builtOrNull(r),
       ),
       _Outcome.unsuccessful => UnsuccessfulResponse(
         switch (status) {

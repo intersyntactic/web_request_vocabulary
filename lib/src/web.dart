@@ -1038,11 +1038,17 @@ final class RedirectNotFollowedResponse extends WebResponse {
     this.status,
     this.notFollowed, {
     List<Origin> redirects = const [],
+    this.builtDocument,
   }) : super(redirects);
 
   @override
   final RedirectStatus status;
   final RedirectNotFollowed notFollowed;
+
+  /// The document the driver built and sent, for a
+  /// [GrantedRequest.puttingWordDocument]: a PUT is never followed, so its
+  /// 3xx came after the bytes went.
+  final BuiltWordDocument? builtDocument;
 }
 
 /// A 1xx, 4xx or 5xx answer. [refusedBecause] is why, in the site's own

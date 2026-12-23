@@ -441,6 +441,25 @@ void main() {
       }
     });
 
+    test('a built document round-trips on a 3xx not followed', () {
+      final status = switch (ResponseStatus.parse(307)) {
+        final RedirectStatus s => s,
+        _ => fail('307 is a redirect'),
+      };
+      final moved = RedirectNotFollowedResponse(
+        status,
+        const NoHop(WhyNoHop.noLocation),
+        builtDocument: _built(),
+      );
+      switch (decodeWebResponse(_overTheWire(encodeWebResponse(moved)))) {
+        case RedirectNotFollowedResponse(:final builtDocument?):
+          expect(builtDocument.sha256, _hash);
+          expect(builtDocument.writerVersion, _writer);
+        case final other:
+          fail('read back as $other');
+      }
+    });
+
     test('a response with no built document writes none', () {
       expect(
         _object(encodeWebResponse(SuccessfulResponse(_ok))).keys,

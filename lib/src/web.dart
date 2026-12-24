@@ -2,12 +2,13 @@ import 'dart:convert';
 import 'dart:typed_data';
 
 import 'package:checked_json/checked_json.dart';
+import 'package:is_content_id/is_content_id.dart';
 import 'package:is_account_vocabulary/is_account_vocabulary.dart';
+import 'package:is_trajectory_os_user_vocabulary/is_trajectory_os_user_vocabulary.dart';
 import 'package:is_web_address_vocabulary/is_web_address_vocabulary.dart';
 
-import 'built_bodies.dart';
 import 'json_fields_to_keep.dart';
-import 'text_windows_and_saved_files.dart';
+import 'saved_and_built_files.dart';
 
 part 'json_fields.dart';
 
@@ -81,36 +82,55 @@ final class ContentType {
   String toString() => value;
 }
 
-/// What a [ProposedRequest] sends: [text], as [contentType]. A request
-/// carries no other header of the caller's; the driver sets `host` from
-/// the address and `authorization` from the account.
-/// A [text] holding a lone surrogate or a noncharacter is refused when
-/// written as JSON or read back, as checked_json refuses it.
-final class RequestBody {
-  const RequestBody(this.text, this.contentType) : builtBy = null;
+/// What a [ProposedRequest] sends, as [contentType]: [TextRequestBody],
+/// text written into the request, or [BuiltFile], a file a program built
+/// that the driver sends byte for byte. A request carries no other header
+/// of the caller's; the driver sets `host` from the address and
+/// `authorization` from the account.
+sealed class RequestBody {
+  const RequestBody();
 
-  const RequestBody._(this.text, this.contentType, this.builtBy);
+  ContentType get contentType;
+}
 
-  /// A body the driver builds from [source] with [builder] and sends as
-  /// [contentType]; null when [source] is over [BuildsBody.largestSource]
-  /// in UTF-8. Only [GrantedRequest.sendingBuiltBody] grants it.
-  static RequestBody? builtFrom(
-    String source, {
-    required ProgramRelease builder,
-    required ContentType contentType,
-  }) => utf8.encode(source).length <= BuildsBody.largestSource
-      ? RequestBody._(source, contentType, builder)
-      : null;
+/// [text], sent as [contentType]. [text] never holds a lone surrogate or a
+/// noncharacter, so a body can always be written as JSON.
+final class TextRequestBody extends RequestBody {
+  const TextRequestBody._(this.text, this.contentType);
 
-  /// What reaches the destination when [builtBy] is null; otherwise what
-  /// it is built from.
+  /// [text] as [contentType], or null when [text] holds a lone surrogate
+  /// (half of a UTF-16 pair) or a noncharacter such as U+FFFE. `jsonEncode`
+  /// escapes the first but writes the second as it is, so JSON it wrote can
+  /// still be refused here.
+  static TextRequestBody? of(String text, ContentType contentType) =>
+      isInterchangeText(text) ? TextRequestBody._(text, contentType) : null;
+
   final String text;
+
+  @override
+  final ContentType contentType;
+}
+
+/// The file in the built files of the request's trajectory named by
+/// [sha256], sent byte for byte as [contentType]. The driver looks for it
+/// among built files only, never among fetched ones, so a fetched file can't
+/// be sent on. Only [GrantedRequest.sendingBuiltFile] grants it.
+final class BuiltFile extends RequestBody {
+  const BuiltFile(this.sha256, this.contentType);
+
+  final ObjectId sha256;
+
+  @override
   final ContentType contentType;
 
-  /// The builder that turns [text] into what is sent, set only by
-  /// [RequestBody.builtFrom]. A driver that sends a body with one never
-  /// sends [text] itself.
-  final ProgramRelease? builtBy;
+  @override
+  bool operator ==(Object other) =>
+      other is BuiltFile &&
+      other.sha256 == sha256 &&
+      other.contentType == contentType;
+
+  @override
+  int get hashCode => Object.hash(sha256, contentType);
 }
 
 /// What of a 2xx response's body a [ProposedRequest] asks to keep. Every
@@ -125,10 +145,10 @@ enum BodyToKeep { none, text, bytes }
 /// [path] is appended to [origin]'s address. [account] names who it goes as;
 /// null sends under no account. Nothing a caller can write here is a
 /// header: [body] carries the only one, its content type. Made by
-/// [ProposedRequest.get], which takes no body, or [ProposedRequest.change],
-/// so a GET with a body can't be built; or by
-/// [ProposedRequest.fetchingToFile] or [ProposedRequest.readingText],
-/// the only ways to set [keepTo] or [readAs].
+/// [ProposedRequest.get], which takes no body, or [ProposedRequest.change]
+/// or [ProposedRequest.changeWithNoBody], so a GET with a body can't be
+/// built; or by
+/// [ProposedRequest.fetchingToFile], the only way to set [keepTo].
 final class ProposedRequest {
   const ProposedRequest._(
     this.origin,
@@ -138,7 +158,6 @@ final class ProposedRequest {
     this.body,
     this.keep, {
     this.keepTo,
-    this.readAs,
   });
 
   /// A GET to [origin]: it carries no body.
@@ -166,34 +185,28 @@ final class ProposedRequest {
          keepTo: const FileByHash(),
        );
 
-  /// A GET to [origin] keeping only [window] of the body's
-  /// text. [keep] is [BodyToKeep.none], so a reader that doesn't know
-  /// [readAs] keeps nothing, whatever the site sends.
-  const ProposedRequest.readingText(
+  /// A request that changes something at [origin], with [method], carrying
+  /// [body]. A body is required here, so a [TextRequestBody.of] that refused
+  /// its text can't become a request with none; that is
+  /// [ProposedRequest.changeWithNoBody].
+  ProposedRequest.change(
     Origin origin, {
-    required TextWindow window,
+    required ChangingMethod method,
+    required RequestBody body,
     WebPath path = WebPath.root,
     Account? account,
-  }) : this._(
-         origin,
-         Method.get,
-         path,
-         account,
-         null,
-         BodyToKeep.none,
-         readAs: window,
-       );
+    BodyToKeep keep = BodyToKeep.none,
+  }) : this._(origin, method.method, path, account, body, keep);
 
   /// A request that changes something at [origin], with [method], carrying
-  /// [body] when there is one.
-  ProposedRequest.change(
+  /// no body, such as a DELETE.
+  ProposedRequest.changeWithNoBody(
     Origin origin, {
     required ChangingMethod method,
     WebPath path = WebPath.root,
     Account? account,
-    RequestBody? body,
     BodyToKeep keep = BodyToKeep.none,
-  }) : this._(origin, method.method, path, account, body, keep);
+  }) : this._(origin, method.method, path, account, null, keep);
 
   final Origin origin;
   final Method method;
@@ -211,11 +224,6 @@ final class ProposedRequest {
   /// [ProposedRequest.fetchingToFile]. Only [GrantedRequest.savingToFile]
   /// grants it.
   final FileByHash? keepTo;
-
-  /// Which of the body's text is kept, set only by
-  /// [ProposedRequest.readingText]. Only [GrantedRequest.readingText]
-  /// grants it.
-  final TextWindow? readAs;
 }
 
 /// Which redirects a [GrantedRequest] may follow, carried whole from the
@@ -633,37 +641,34 @@ enum WhyHopRefused {
 /// A [ProposedRequest] the airlock granted, following [redirects] and
 /// keeping what [keeps] lets through of its body: what a
 /// [CarriesOutWebRequests] is given. Made only by [GrantedRequest.under],
-/// or by the grant made for one kind of request: [savingToFile],
-/// [readingText] or [sendingBuiltBody].
+/// or by the grant made for one kind of request: [savingToFile] or
+/// [sendingBuiltFile].
 final class GrantedRequest {
   const GrantedRequest._(
     this.proposed,
     this.redirects,
     this.keeps, {
     this.savesToFile,
-    this.readsText,
-    this.buildsBody,
+    this.sendsBuiltFile,
   });
 
   /// [proposed], granted to follow [redirects] and keep what [keeps] lets
-  /// through, or null when [redirects]
-  /// stays under a prefix that doesn't cover [proposed] itself; redirects
-  /// to sites that include [proposed]'s own origin, where a hop without its
-  /// account would
-  /// escape what a prefix confines; redirects to any public site while
-  /// [proposed] has an account, which such a rule is never paired with; or
-  /// [keeps] doesn't [ResponseBodyRule.pairsWith] what [proposed] keeps.
-  /// Null, too, for a proposal with a [ProposedRequest.keepTo], a
-  /// [ProposedRequest.readAs] or a body with a [RequestBody.builtBy], which
-  /// only [savingToFile], [readingText] and [sendingBuiltBody] grant:
-  /// code that knows nothing of them refuses them.
+  /// through, or null when [redirects] stays under a prefix that doesn't
+  /// cover [proposed] itself; redirects to sites that include [proposed]'s
+  /// own origin, where a hop without its account would escape what a prefix
+  /// confines; redirects to any public site while [proposed] has an
+  /// account, which such a rule is never paired with; or [keeps] doesn't
+  /// [ResponseBodyRule.pairsWith] what [proposed] keeps.
+  /// Null, too, for a proposal with a [ProposedRequest.keepTo] or a
+  /// [BuiltFile] body, which only [savingToFile] and [sendingBuiltFile]
+  /// grant.
   static GrantedRequest? under(
     ProposedRequest proposed,
     RedirectRule redirects, {
     required ResponseBodyRule keeps,
   }) {
-    if (proposed.keepTo != null || proposed.readAs != null) return null;
-    if (proposed.body?.builtBy != null) return null;
+    if (proposed.keepTo != null) return null;
+    if (proposed.body is BuiltFile) return null;
     if (!keeps.pairsWith(proposed.keep)) return null;
     return _granted(proposed, redirects, keeps);
   }
@@ -673,69 +678,52 @@ final class GrantedRequest {
   /// [KeepsWholeBody]; null when [proposed] has no [ProposedRequest.keepTo],
   /// or under() would refuse [redirects]. The caller must already have
   /// checked that the flight rule covering [proposed] consents to saving
-  /// files, and taken [saves] from that rule.
+  /// files, and taken [saves] from that rule. [suit] is the suit running
+  /// [proposed]'s trajectory, whose fetched folder alone takes the file.
   static GrantedRequest? savingToFile(
     ProposedRequest proposed,
     RedirectRule redirects, {
     required SavesBodyToFile saves,
+    required NumberedSuit suit,
   }) {
     if (proposed.keepTo == null) return null;
     return _granted(
       proposed,
       redirects,
       const KeepsWholeBody(),
-      savesToFile: saves,
+      savesToFile: GrantedFileSave._(saves, suit),
     );
   }
 
-  /// [proposed], a [ProposedRequest.readingText], granted to keep its
-  /// window of text, keeping [KeepsWholeBody]; null when [proposed] has no
-  /// [ProposedRequest.readAs], when [reads] doesn't [ReadsText.covers]
-  /// its window, or under() would refuse [redirects]. The caller must already have checked that
-  /// the flight rule covering [proposed] consents to reading text, and
-  /// taken [reads] from that rule.
-  static GrantedRequest? readingText(
+  /// [proposed], whose body is a [BuiltFile], granted to send that file if
+  /// it is at most [SendsBuiltFile.mostBytes], keeping what [keeps] lets
+  /// through of the answer. Null when [proposed]'s body is not a
+  /// [BuiltFile], when [keeps] doesn't [ResponseBodyRule.pairsWith] what
+  /// [proposed] keeps, or when [redirects] is anything but
+  /// [FollowsNoRedirect], since a followed hop would send the file
+  /// elsewhere. The caller must already have checked that the flight rule
+  /// covering [proposed] consents to sending built files, and taken
+  /// [sends], [redirects] and [keeps] from that rule. [suit] is the suit
+  /// running [proposed]'s trajectory, whose built folder alone the file is
+  /// read from.
+  static GrantedRequest? sendingBuiltFile(
     ProposedRequest proposed,
     RedirectRule redirects, {
-    required ReadsText reads,
-  }) {
-    final window = proposed.readAs;
-    if (window == null || !reads.covers(window)) return null;
-    return _granted(
-      proposed,
-      redirects,
-      const KeepsWholeBody(),
-      readsText: reads,
-    );
-  }
-
-  /// [proposed], whose body was made by [RequestBody.builtFrom], granted to
-  /// have the driver build it with [BuildsBody.builder] and send it, keeping
-  /// what [keeps] lets through of the answer. Null unless [builds] covers
-  /// [proposed]: the same builder, content type and method, and source text
-  /// of at most [BuildsBody.mostSourceBytes] in UTF-8. Null, too, when
-  /// [keeps] doesn't [ResponseBodyRule.pairsWith] what [proposed] keeps, or
-  /// [redirects] is anything but [FollowsNoRedirect], since a followed hop
-  /// would send the built bytes elsewhere. The caller must already have
-  /// checked that the flight rule covering [proposed] consents to building
-  /// bodies, and taken [builds], [redirects] and [keeps] from that rule.
-  static GrantedRequest? sendingBuiltBody(
-    ProposedRequest proposed,
-    RedirectRule redirects, {
-    required BuildsBody builds,
+    required SendsBuiltFile sends,
     required ResponseBodyRule keeps,
+    required NumberedSuit suit,
   }) {
-    final body = proposed.body;
-    if (body == null ||
-        body.builtBy != builds.builder ||
-        body.contentType != builds.sends ||
-        proposed.method != builds.method.method ||
-        utf8.encode(body.text).length > builds.mostSourceBytes ||
+    if (proposed.body is! BuiltFile ||
         redirects != const FollowsNoRedirect() ||
         !keeps.pairsWith(proposed.keep)) {
       return null;
     }
-    return _granted(proposed, redirects, keeps, buildsBody: builds);
+    return _granted(
+      proposed,
+      redirects,
+      keeps,
+      sendsBuiltFile: GrantedFileSend._(sends, suit),
+    );
   }
 
   /// [proposed] granted [redirects], unless they escape what it may reach.
@@ -743,9 +731,8 @@ final class GrantedRequest {
     ProposedRequest proposed,
     RedirectRule redirects,
     ResponseBodyRule keeps, {
-    SavesBodyToFile? savesToFile,
-    ReadsText? readsText,
-    BuildsBody? buildsBody,
+    GrantedFileSave? savesToFile,
+    GrantedFileSend? sendsBuiltFile,
   }) {
     return switch (redirects) {
       RedirectsStayUnder(:final under)
@@ -761,8 +748,7 @@ final class GrantedRequest {
         redirects,
         keeps,
         savesToFile: savesToFile,
-        readsText: readsText,
-        buildsBody: buildsBody,
+        sendsBuiltFile: sendsBuiltFile,
       ),
     };
   }
@@ -774,19 +760,17 @@ final class GrantedRequest {
   /// [KeepsJsonFields.keepFrom] returns.
   final ResponseBodyRule keeps;
 
-  /// The rule's consent to save the body to a file, set only by
-  /// [savingToFile]. The driver saves a file only under it, and a body
-  /// over its [SavesBodyToFile.mostBytes] is `StoppedPartway`.
-  final SavesBodyToFile? savesToFile;
+  /// The rule's consent to save the body to a file, and the suit whose
+  /// fetched folder takes it, set only by [savingToFile]. The driver saves a
+  /// file only under it, and a body over its [SavesBodyToFile.mostBytes] is
+  /// `StoppedPartway`.
+  final GrantedFileSave? savesToFile;
 
-  /// The rule's consent to keep a window of the body's text, set
-  /// only by [readingText]. The driver cuts one only under it.
-  final ReadsText? readsText;
-
-  /// The rule's consent to build the body with a named builder and send it,
-  /// set only by [sendingBuiltBody]. The driver builds and sends one only
-  /// under it.
-  final BuildsBody? buildsBody;
+  /// The rule's consent to send a built file, and the suit whose built
+  /// folder it is read from, set only by [sendingBuiltFile]. The driver
+  /// sends one only under it, and refuses a file over its
+  /// [SendsBuiltFile.mostBytes].
+  final GrantedFileSend? sendsBuiltFile;
 
   /// Whether the driver may follow a redirect to [hop], the absolute
   /// address it points to, having already followed [alreadyFollowed]: a
@@ -797,6 +781,30 @@ final class GrantedRequest {
   /// rule's own count.
   RedirectDecision decide(Uri hop, {required int alreadyFollowed}) =>
       redirects._decideFor(hop, proposed.method, alreadyFollowed);
+}
+
+/// What a [GrantedRequest.savingToFile] carries: the rule's [consent], and
+/// the [suit] running the request's trajectory, whose fetched folder alone
+/// takes the file. Made only with a grant, so a file save always names a
+/// suit and no other grant does. The suit is numbered: only a numbered suit
+/// is emptied between trajectories, so `root`'s folders would hold every
+/// trajectory's files at once.
+final class GrantedFileSave {
+  const GrantedFileSave._(this.consent, this.suit);
+
+  final SavesBodyToFile consent;
+  final NumberedSuit suit;
+}
+
+/// What a [GrantedRequest.sendingBuiltFile] carries: the rule's [consent],
+/// and the [suit] running the request's trajectory, whose built folder
+/// alone the file is read from. Made only with a grant, so a file send
+/// always names a suit and no other grant does.
+final class GrantedFileSend {
+  const GrantedFileSend._(this.consent, this.suit);
+
+  final SendsBuiltFile consent;
+  final NumberedSuit suit;
 }
 
 /// A response's body, as its [ProposedRequest.keep] asked and its
@@ -931,8 +939,7 @@ final class SuccessfulResponse extends WebResponse {
     CreatedId? created,
     ResponseBody body = const NoBody(),
     List<Origin> redirects = const [],
-    BuiltBody? builtBody,
-  }) : this._(status, created, body, redirects, builtBody: builtBody);
+  }) : this._(status, created, body, redirects);
 
   /// The answer to a [GrantedRequest.savingToFile]: the body went to
   /// [savedFile], and [body] is [NoBody].
@@ -942,41 +949,12 @@ final class SuccessfulResponse extends WebResponse {
     List<Origin> redirects = const [],
   }) : this._(status, null, const NoBody(), redirects, savedFile: savedFile);
 
-  /// The answer to a [GrantedRequest.readingText]: [text] is the
-  /// window [cut] from the body. Null when the window's
-  /// [TextWindow.cutFrom] names a different body than [cut]'s, so
-  /// [body] is [NoBody] and the new sha256 says the body changed. A
-  /// window too large to record is [SuccessfulResponse.cutTooLargeToRecord].
-  SuccessfulResponse.cutFromBody(
-    SuccessfulStatus status,
-    TextCut cut, {
-    TextBody? text,
-    List<Origin> redirects = const [],
-  }) : this._(status, null, text ?? const NoBody(), redirects, textCut: cut);
-
-  /// The answer to a [GrantedRequest.readingText] whose window was cut
-  /// but is too large for the logbook to record: [body] is
-  /// [BodyTooLargeToRecord], and [cut] still says what it came from.
-  SuccessfulResponse.cutTooLargeToRecord(
-    SuccessfulStatus status,
-    TextCut cut, {
-    List<Origin> redirects = const [],
-  }) : this._(
-         status,
-         null,
-         const BodyTooLargeToRecord(),
-         redirects,
-         textCut: cut,
-       );
-
   SuccessfulResponse._(
     this.status,
     this.created,
     this.body,
     List<Origin> redirects, {
     this.savedFile,
-    this.textCut,
-    this.builtBody,
   }) : super(redirects);
 
   @override
@@ -986,14 +964,6 @@ final class SuccessfulResponse extends WebResponse {
 
   /// Where the body went, for a [GrantedRequest.savingToFile].
   final SavedFile? savedFile;
-
-  /// What a window of text was cut from, for a
-  /// [GrantedRequest.readingText].
-  final TextCut? textCut;
-
-  /// The body the driver built and sent, for a
-  /// [GrantedRequest.sendingBuiltBody].
-  final BuiltBody? builtBody;
 }
 
 /// A 3xx answer the driver did not follow, and [notFollowed], the driver's
@@ -1003,17 +973,11 @@ final class RedirectNotFollowedResponse extends WebResponse {
     this.status,
     this.notFollowed, {
     List<Origin> redirects = const [],
-    this.builtBody,
   }) : super(redirects);
 
   @override
   final RedirectStatus status;
   final RedirectNotFollowed notFollowed;
-
-  /// The body the driver built and sent, for a
-  /// [GrantedRequest.sendingBuiltBody]: a request that changes something is
-  /// never followed, so its 3xx came after the bytes went.
-  final BuiltBody? builtBody;
 }
 
 /// A 1xx, 4xx or 5xx answer. [refusedBecause] is why, in the site's own
@@ -1027,15 +991,9 @@ final class UnsuccessfulResponse extends WebResponse {
     this.status, {
     this.refusedBecause,
     List<Origin> redirects = const [],
-    this.builtBody,
   }) : super(redirects);
 
   @override
   final UnsuccessfulStatus status;
   final String? refusedBecause;
-
-  /// The body the driver built and sent, for a
-  /// [GrantedRequest.sendingBuiltBody]: a refusal, such as a 409 for a name
-  /// already taken, still came after the bytes went.
-  final BuiltBody? builtBody;
 }

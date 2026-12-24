@@ -21,10 +21,9 @@ enum DecodedValueKind {
   creationReadingRule(WantedPhrase('a creation reading rule')),
   changingRequests(WantedPhrase('requests that change something')),
   webFetch(WantedPhrase('a web fetch')),
-  textWindow(WantedPhrase('a text window')),
   savesBodyToFile(WantedPhrase('consent to save a body to a file')),
-  readsText(WantedPhrase('consent to keep a window of text')),
-  buildsBody(WantedPhrase('consent to send a built body')),
+  sendsBuiltFile(WantedPhrase('consent to send a built file')),
+  fileByHash(WantedPhrase('"fileByHash"')),
   pathOrTemplate(WantedPhrase('a path, or a template and its fills'));
 
   const DecodedValueKind(this.phrase);

@@ -71,6 +71,12 @@ RedirectStatus _redirect(int code) => switch (ResponseStatus.parse(code)) {
   _ => fail('$code is not a redirect'),
 };
 
+/// [body]'s text, or null when it is not a text body.
+String? _textOf(RequestBody? body) => switch (body) {
+  TextRequestBody(:final text) => text,
+  BuiltFile() || null => null,
+};
+
 void main() {
   final origin = Origin.parse('https://api.example.com')!;
   final under = AddressPrefix.of(origin, PathPrefix.parse('/v1/')!);
@@ -79,7 +85,7 @@ void main() {
     method: ChangingMethod.post,
     path: WebPath.parse('/v1/messages?x=1')!,
     account: Account.parse('some-bot'),
-    body: const RequestBody('{"text":"hi"}', ContentType.json),
+    body: TextRequestBody.of('{"text":"hi"}', ContentType.json)!,
     keep: BodyToKeep.text,
   );
 
@@ -119,7 +125,7 @@ void main() {
       expect(decoded.method, proposed.method);
       expect(decoded.path, proposed.path);
       expect(decoded.account, proposed.account);
-      expect(decoded.body?.text, proposed.body?.text);
+      expect(_textOf(decoded.body), _textOf(proposed.body));
       expect(decoded.body?.contentType, ContentType.json);
       expect(decoded.keep, proposed.keep);
     });
@@ -221,13 +227,13 @@ void main() {
               ProposedRequest.change(
                 origin,
                 method: method,
-                body: const RequestBody('x', ContentType.textPlain),
+                body: TextRequestBody.of('x', ContentType.textPlain)!,
               ),
             ),
           ),
         );
         expect(decoded.method, method.method);
-        expect(decoded.body?.text, 'x');
+        expect(_textOf(decoded.body), 'x');
       });
     }
 

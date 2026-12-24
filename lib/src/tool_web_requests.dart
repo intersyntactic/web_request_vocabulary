@@ -3,9 +3,9 @@ import 'package:is_account_vocabulary/is_account_vocabulary.dart';
 import 'package:is_web_address_vocabulary/is_web_address_vocabulary.dart';
 
 import 'refusal_boundary.dart';
+import 'saved_and_built_files.dart';
 import 'web.dart';
 import 'wire.dart';
-import 'text_windows_and_saved_files.dart';
 
 /// Requests a tool asks to send that change something: at least one, and
 /// none a GET, since a GET is a [WebFetch].
@@ -55,7 +55,8 @@ final class ChangingRequests {
 }
 
 /// A GET a tool asks for: where to, as whom, and what of the response's
-/// body to keep. It has no body or headers to carry words.
+/// body to keep, or [WebFetch.toFile] to save it to a file instead. It has
+/// no body or headers to carry words.
 final class WebFetch {
   const WebFetch(
     Origin origin, {
@@ -64,28 +65,28 @@ final class WebFetch {
     Account? account,
   }) : this._(origin, keep, path, account, null);
 
-  /// A fetch keeping only [window] of the body's text, as
-  /// [ProposedRequest.readingText]. [keep] is [BodyToKeep.none].
-  const WebFetch.readingText(
+  /// A fetch whose body the driver saves to a file named by its sha256, as
+  /// [ProposedRequest.fetchingToFile]. [keep] is [BodyToKeep.none].
+  const WebFetch.toFile(
     Origin origin, {
-    required TextWindow window,
     WebPath path = WebPath.root,
     Account? account,
-  }) : this._(origin, BodyToKeep.none, path, account, window);
+  }) : this._(origin, BodyToKeep.none, path, account, const FileByHash());
 
   const WebFetch._(
     this.origin,
     this.keep,
     this.path,
     this.account,
-    this.readAs,
+    this.keepTo,
   );
 
   /// [json] as a fetch: `origin`, `path` and `keep`, `account`, which may
-  /// be absent or null, and `readAs`, which may be absent and needs `keep`
-  /// to be `none`. `path` is a path, or an object of a `template` and the
-  /// `fills` for its holes, each one path segment, which is filled here: a
-  /// fetch holds and writes only the path it resolves to. Any other field, such as a body or headers, is refused
+  /// be absent or null, and `keepTo`, which may be absent, is `"fileByHash"`
+  /// when present, and needs `keep` to be `none`. `path` is a path, or an
+  /// object of a `template` and the `fills` for its holes, each one path
+  /// segment, which is filled here: a fetch holds and writes only the path
+  /// it resolves to. Any other field, such as a body or headers, is refused
   /// rather than dropped.
   factory WebFetch.fromJson(JsonValue json) => readOrRefuse(
     json,
@@ -100,22 +101,18 @@ final class WebFetch {
       );
       final keepJson = r.value('keep');
       final keep = decodeBodyToKeep(keepJson);
-      final readAsJson = r.valueOrNull('readAs');
-      if (readAsJson == null) {
+      final keepToJson = r.valueOrNull('keepTo');
+      if (keepToJson == null) {
         return WebFetch(origin, path: path, account: account, keep: keep);
       }
+      decodeFileByHash(keepToJson);
       if (keep != BodyToKeep.none) {
         throw JsonFieldException.at(
           keepJson.path,
-          const WantedPhrase('"none", since only the window is kept'),
+          const WantedPhrase('"none", since the body goes to a file'),
         );
       }
-      return WebFetch.readingText(
-        origin,
-        path: path,
-        account: account,
-        window: decodeTextWindow(readAsJson),
-      );
+      return WebFetch.toFile(origin, path: path, account: account);
     }),
   );
 
@@ -126,17 +123,15 @@ final class WebFetch {
   final Account? account;
   final BodyToKeep keep;
 
-  /// Which of the body's text is kept, set only by
-  /// [WebFetch.readingText].
-  final TextWindow? readAs;
+  /// Where the body is saved instead, set only by [WebFetch.toFile].
+  final FileByHash? keepTo;
 
   /// The GET this fetch sends.
-  ProposedRequest get asRequest => switch (readAs) {
-    final window? => ProposedRequest.readingText(
+  ProposedRequest get asRequest => switch (keepTo) {
+    FileByHash() => ProposedRequest.fetchingToFile(
       origin,
       path: path,
       account: account,
-      window: window,
     ),
     null => ProposedRequest.get(
       origin,
@@ -154,6 +149,6 @@ final class WebFetch {
       null => null,
     },
     'keep': encodeBodyToKeep(keep),
-    if (readAs case final window?) 'readAs': encodeTextWindow(window),
+    if (keepTo case final keepTo?) 'keepTo': encodeFileByHash(keepTo),
   };
 }

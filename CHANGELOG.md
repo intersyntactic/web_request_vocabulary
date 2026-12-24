@@ -1,5 +1,62 @@
 # Changelog
 
+## 0.14.0
+
+The web driver only makes web requests. A fetched body goes to a file, and
+a file a program built is sent as a body; reading a document and building
+one are programs that run on those files, outside this package. So
+everything 0.13.2 added for a driver to run a program goes, and a request
+body becomes a closed set.
+
+- `RequestBody` is sealed: `TextRequestBody`, text written into the
+  request, or `BuiltFile(sha256, contentType)`, a file a program built that
+  the driver sends byte for byte. Every driver must say what it does with
+  each. A built file is looked for among built files only, so a fetched
+  file can't be sent on.
+- `TextRequestBody.of(text, contentType)` returns null when the text holds
+  a lone surrogate or a noncharacter, so a body can always be written as
+  JSON. The old public `RequestBody(text, contentType)` constructor is gone.
+- `ProposedRequest.change` requires a body, and
+  `ProposedRequest.changeWithNoBody` makes one with none, so a
+  `TextRequestBody.of` that refused its text can't quietly become a request
+  with no body.
+- A file grant names its suit (is_trajectory_os_user_vocabulary's
+  `NumberedSuit`, never `root`, whose folders no trajectory's close
+  empties): `GrantedRequest.savingToFile(..., suit:)` and
+  `sendingBuiltFile(..., suit:)` require the numbered suit running the request's
+  trajectory, and the grant holds it with the rule's consent as a
+  `GrantedFileSave` or `GrantedFileSend`. So `savesToFile` and
+  `sendsBuiltFile` are now those, not the bare consents. Only that suit's
+  fetched folder takes a saved file and only its built folder gives a sent
+  one, so one trajectory's files never reach another's request; and a file
+  grant without a suit, or a plain grant with one, can't be built. On the
+  wire each carries `suit` beside `mostBytes`, and is refused without it.
+- `SendsBuiltFile.upTo(mostBytes)` (1 byte to 16 MiB) is a flight rule's
+  consent to send a built file, and `GrantedRequest.sendingBuiltFile` the
+  only grant for one, taking the rule's own `ResponseBodyRule` and only
+  `FollowsNoRedirect`. The grant carries it as `sendsBuiltFile`.
+  `GrantedRequest.under` refuses a `BuiltFile` body.
+  `encodeSendsBuiltFile`/`decodeSendsBuiltFile` hold it whole.
+- Removed: `ProgramRelease`, `RequestBody.builtFrom`, `BuildsBody`,
+  `GrantedRequest.sendingBuiltBody`, `BuiltBody` and every response's
+  `builtBody`; `TextWindow`, `ReadsText`, `TextCut`,
+  `ProposedRequest.readingText`, `WebFetch.readingText`,
+  `GrantedRequest.readingText`, `ProposedRequest.readAs`,
+  `SuccessfulResponse.cutFromBody` and `cutTooLargeToRecord`, with their
+  codecs and wire keys.
+- `WebFetch.toFile(origin, {path, account})` is a tool's fetch whose body
+  is saved to a file, the way a model's fetch action reaches
+  `ProposedRequest.fetchingToFile`. On the wire it is a fetch with
+  `keepTo: "fileByHash"`, which needs `keep` to be `none`.
+- Kept: `ProposedRequest.fetchingToFile`, `FileByHash`, `SavesBodyToFile`,
+  `SavedFile` and path templates.
+- A file is named by is_content_id's `ObjectId`, the same name
+  program_request_vocabulary uses for it, in place of this package's own
+  `Sha256`, which is removed. Its text, 64 lowercase hex characters, is
+  unchanged on the wire. `BuiltFile.sha256` and `SavedFile.sha256` are
+  `ObjectId`s.
+
+
 ## 0.13.2
 
 Adds a request whose body the driver builds with a named program, and

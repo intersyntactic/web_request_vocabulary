@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.15.0
+
+- **Breaking:** depends on is_outcome_vocabulary ^0.6.0, whose
+  `WhatWouldFixIt` has a fourth case, `getApproval`. This package's API
+  returns that package's `Outcome`, so a switch over its `whatWouldFixIt`
+  must handle the new case. `CreationReadingRule.outcomeOf` carries it as it
+  does the others. This package's own API and JSON are unchanged.
+- `SendsBuiltFile`'s doc says the flight rule must check a built file's
+  method and content type, since the consent caps only its size.
+
 ## 0.14.0
 
 The web driver only makes web requests. A fetched body goes to a file, and

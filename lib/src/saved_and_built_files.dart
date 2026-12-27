@@ -69,6 +69,9 @@ final class SavedFile {
 /// A flight rule's consent to send a [BuiltFile] of at most [mostBytes]:
 /// what [GrantedRequest.sendingBuiltFile] needs, and what the grant carries
 /// to the driver.
+///
+/// It caps only the size. The flight rule that gives it must itself check
+/// the request's method and the file's [BuiltFile.contentType].
 final class SendsBuiltFile {
   const SendsBuiltFile._(this.mostBytes);
 

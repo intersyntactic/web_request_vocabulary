@@ -597,6 +597,25 @@ void main() {
       expect(fixOf(_teams.outcomeOf([_timedOut])), isNull);
     });
 
+    for (final fix in WhatWouldFixIt.values) {
+      test('${fix.name}: carried when it is the only fix, and dropped '
+          'beside another', () {
+        final refused = NothingRan('refused', whatWouldFixIt: fix);
+        final stopped = StoppedPartway<WebResponse>(
+          why: 'stopped',
+          done: null,
+          whatWouldFixIt: fix,
+        );
+        expect(fixOf(_teams.outcomeOf([refused])), fix);
+        expect(fixOf(_teams.outcomeOf([refused, stopped])), fix);
+        for (final other in WhatWouldFixIt.values) {
+          if (other == fix) continue;
+          final differs = NothingRan('differs', whatWouldFixIt: other);
+          expect(fixOf(_teams.outcomeOf([refused, differs])), isNull);
+        }
+      });
+    }
+
     test('every failed request agrees: kept', () {
       expect(
         fixOf(_teams.outcomeOf([waitRefused, waitStopped])),

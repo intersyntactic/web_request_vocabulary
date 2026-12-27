@@ -7,8 +7,9 @@
   returns that package's `Outcome`, so a switch over its `whatWouldFixIt`
   must handle the new case. `CreationReadingRule.outcomeOf` carries it as it
   does the others. This package's own API and JSON are unchanged.
-- `SendsBuiltFile`'s doc says the flight rule must check a built file's
-  method and content type, since the consent caps only its size.
+- `SendsBuiltFile`'s doc says what the consent, which caps only the size,
+  leaves to whoever grants the request: checking the method, and that the
+  trajectory built that file as that content type.
 
 ## 0.14.0
 

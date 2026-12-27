@@ -70,8 +70,9 @@ final class SavedFile {
 /// what [GrantedRequest.sendingBuiltFile] needs, and what the grant carries
 /// to the driver.
 ///
-/// It caps only the size. The flight rule that gives it must itself check
-/// the request's method and the file's [BuiltFile.contentType].
+/// It caps only the size. Whoever grants the request must also check its
+/// method, and that its trajectory built that file as that
+/// [BuiltFile.contentType].
 final class SendsBuiltFile {
   const SendsBuiltFile._(this.mostBytes);
 

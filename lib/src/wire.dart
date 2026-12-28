@@ -10,6 +10,7 @@ import 'json_fields_to_keep.dart';
 import 'refusal_boundary.dart';
 import 'web.dart';
 import 'saved_and_built_files.dart';
+import 'site_reason.dart';
 
 // Every public decoder takes a [JsonValue] and reads it through
 // readOrRefuse, so a refusal is a JsonFieldException naming the field by
@@ -746,7 +747,7 @@ Object? encodeWebResponse(WebResponse response) => {
     },
     UnsuccessfulResponse(:final refusedBecause) => {
       'outcome': _Outcome.unsuccessful.name,
-      'refusedBecause': ?refusedBecause,
+      'refusedBecause': ?refusedBecause?.text,
     },
   },
   'status': response.status.code,
@@ -800,7 +801,11 @@ WebResponse decodeWebResponse(JsonValue json) => readOrRefuse(
             const WantedPhrase('a 1xx, 4xx or 5xx status'),
           ),
         },
-        refusedBecause: r.stringOrNull('refusedBecause'),
+        refusedBecause: r.parsedOrNull(
+          'refusedBecause',
+          SiteReason.parse,
+          siteReasonWanted,
+        ),
         redirects: redirects,
       ),
     };

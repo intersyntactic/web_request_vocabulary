@@ -32,6 +32,11 @@ enum DecodedValueKind {
   final WantedPhrase phrase;
 }
 
+/// What a refusal says a text that is no [SiteReason] should have been.
+const siteReasonWanted = WantedPhrase(
+  'a code word of 1 to 48 letters, digits, "_", "." or "-"',
+);
+
 /// What [read] returns, reading [json]. A [JsonFieldException] is passed
 /// on: its message is a path and a phrase, both chosen by code. A
 /// [FormatException] from below (the SDK's [Uri] or [base64Decode], another

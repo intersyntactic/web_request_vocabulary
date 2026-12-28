@@ -6,7 +6,18 @@
   `WhatWouldFixIt` has a fourth case, `getApproval`. This package's API
   returns that package's `Outcome`, so a switch over its `whatWouldFixIt`
   must handle the new case. `CreationReadingRule.outcomeOf` carries it as it
-  does the others. This package's own API and JSON are unchanged.
+  does the others.
+- **Breaking:** a site's reason for refusing is kept only when it is a code
+  word: `SiteReason.parse` takes 1 to 48 ASCII letters, digits, `_`, `.` or
+  `-`, where it took any text of up to 200 code units. An approval button's
+  secret is 64 characters, so a site that echoes one as its reason can't
+  put a whole one in the logbook.
+  - `UnsuccessfulResponse.refusedBecause` is a `SiteReason?`, not a
+    `String?`. Its JSON is still the text, and reading refuses any other.
+  - `CreationReadingRule.outcomeOf` names a reason that is no code word as
+    one, without quoting it. A rule's `refusedWhen` takes only code words.
+  - `CreationReadingRule.reasonLength` is gone; the limit is
+    `SiteReason.mostCharacters`.
 - `SendsBuiltFile`'s doc says what the consent, which caps only the size,
   leaves to whoever grants the request: checking the method, and that the
   trajectory built that file as that content type.

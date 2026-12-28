@@ -3,6 +3,7 @@ import 'package:is_outcome_vocabulary/is_outcome_vocabulary.dart';
 
 import 'json_fields_to_keep.dart';
 import 'refusal_boundary.dart';
+import 'site_reason.dart';
 import 'web.dart';
 import 'wire.dart';
 
@@ -30,34 +31,6 @@ final class RefusingStatus implements Comparable<RefusingStatus> {
 
   @override
   String toString() => '$code';
-}
-
-/// A reason a site gives in a 2xx body for not doing what was asked, as
-/// Slack's `internal_error`: 1 to [CreationReadingRule.reasonLength] code
-/// units, the most of a reason an outcome carries.
-final class SiteReason implements Comparable<SiteReason> {
-  const SiteReason._(this.text);
-
-  /// [text] as a site's reason, or null when it is empty or longer than
-  /// [CreationReadingRule.reasonLength].
-  static SiteReason? parse(String text) =>
-      text.isNotEmpty && text.length <= CreationReadingRule.reasonLength
-      ? SiteReason._(text)
-      : null;
-
-  final String text;
-
-  @override
-  int compareTo(SiteReason other) => text.compareTo(other.text);
-
-  @override
-  bool operator ==(Object other) => other is SiteReason && other.text == text;
-
-  @override
-  int get hashCode => text.hashCode;
-
-  @override
-  String toString() => text;
 }
 
 /// Where a 2xx body holds the site's reason for answering `false` at an
@@ -168,10 +141,6 @@ final class CreationReadingRule {
   /// or a whole number, read as its digits.
   final JsonPath createdAt;
 
-  /// The most UTF-16 code units of a site's reason an outcome carries,
-  /// before the `…` that marks where it was cut.
-  static const reasonLength = 200;
-
   /// What became of the requests [sent], in the order they were sent: each
   /// one's outcome from a [CarriesOutWebRequests].
   ///
@@ -186,7 +155,8 @@ final class CreationReadingRule {
   ///
   /// A response that came after a redirect is never read: its body is
   /// another site's, not the one this rule describes. The outcome carries
-  /// ids and reasons, never a body.
+  /// ids and [SiteReason]s, never a body; where a site's reason is not a
+  /// [SiteReason], `why` says so without quoting it.
   ///
   /// Its `whatWouldFixIt` is the one every request that created nothing or
   /// may have gave, and null when they differ or any gave none: one fix
@@ -261,7 +231,7 @@ final class CreationReadingRule {
           final refusing? when refusingStatuses.contains(refusing) => _Refused(
             refusedBecause == null
                 ? 'refused: $status'
-                : 'refused: $status ${_clipped(refusedBecause)}',
+                : 'refused: $status $refusedBecause',
           ),
           _ => _Unknown('$status'),
         },
@@ -296,33 +266,32 @@ final class CreationReadingRule {
       }
       if (!ok.asBoolean()) {
         final field = okField.reason;
-        final reason = switch (field) {
+        final text = switch (field) {
           final field? => _text(_at(body, field.at)),
           null => null,
         };
+        final reason = text == null ? null : SiteReason.parse(text);
+        // The site's text is quoted only when it is a code word.
+        final gave = text == null
+            ? null
+            : reason?.text ?? 'a reason that is no code word, not kept';
         // A refusal that names an id contradicts itself; it may have
         // created what it names, whatever reason it gives.
         if (id != null) {
           return _Unknown(
-            reason == null
+            gave == null
                 ? '$status, ${okField.okAt} false beside an id'
-                : '$status, ${okField.okAt} false beside an id: '
-                      '${_clipped(reason)}',
+                : '$status, ${okField.okAt} false beside an id: $gave',
             id: id,
           );
         }
-        // The whole reason is matched, never a cut one: a long unknown
-        // reason must not match a listed one it begins with.
         final refused = switch ((field, reason)) {
-          (final field?, final text?) => switch (SiteReason.parse(text)) {
-            final site? => field.refusedWhen.contains(site),
-            null => false,
-          },
+          (final field?, final reason?) => field.refusedWhen.contains(reason),
           _ => false,
         };
-        final said = reason == null
+        final said = gave == null
             ? '$status, ${okField.okAt} false'
-            : '$status, ${okField.okAt} false: ${_clipped(reason)}';
+            : '$status, ${okField.okAt} false: $gave';
         if (refused) return _Refused('refused: $said');
         return _Unknown('$said, not a reason the rule names a refusal');
       }
@@ -372,7 +341,7 @@ final class CreationReadingRule {
   /// The rule [json] holds, as [toJson] writes it. A [JsonFieldException]
   /// naming the field by its path when a field is missing, of the wrong
   /// kind or not one of these, a status is not 400 to 499 or is listed
-  /// twice, a reason is empty, longer than [reasonLength] or listed twice,
+  /// twice, a reason is not a [SiteReason] or is listed twice,
   /// a path step is not a key (non-empty, no `@`) or a position
   /// (not negative), or the paths are ones [of] refuses. It names fields,
   /// never what they held.
@@ -474,17 +443,6 @@ JsonValue? _at(JsonValue json, JsonPath path) {
 String? _text(JsonValue? json) =>
     json is JsonString && json.asString().isNotEmpty ? json.asString() : null;
 
-/// [reason], cut to [CreationReadingRule.reasonLength] code units and
-/// marked `…` when longer, never between the two halves of a surrogate
-/// pair.
-String _clipped(String reason) {
-  if (reason.length <= CreationReadingRule.reasonLength) return reason;
-  var end = CreationReadingRule.reasonLength;
-  final last = reason.codeUnitAt(end - 1);
-  if (last >= 0xd800 && last <= 0xdbff) end--;
-  return '${reason.substring(0, end)}…';
-}
-
 /// One set of kept fields holding every field [paths] reach, a position
 /// keeping that field in every item of its list; or null when a path is
 /// empty, ends in a position, holds two positions in a row, or reads a
@@ -559,10 +517,7 @@ Set<SiteReason> _reasonsFrom(JsonValue json) {
   for (final item in json.asList()) {
     final reason =
         SiteReason.parse(item.asString()) ??
-        (throw JsonFieldException.at(
-          item.path,
-          const WantedPhrase('a reason of 1 to 200 UTF-16 code units'),
-        ));
+        (throw JsonFieldException.at(item.path, siteReasonWanted));
     if (!reasons.add(reason)) {
       throw JsonFieldException.at(
         item.path,

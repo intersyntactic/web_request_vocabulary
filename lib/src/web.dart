@@ -9,6 +9,7 @@ import 'package:is_web_address_vocabulary/is_web_address_vocabulary.dart';
 
 import 'json_fields_to_keep.dart';
 import 'saved_and_built_files.dart';
+import 'site_reason.dart';
 
 part 'json_fields.dart';
 
@@ -981,11 +982,9 @@ final class RedirectNotFollowedResponse extends WebResponse {
 }
 
 /// A 1xx, 4xx or 5xx answer. [refusedBecause] is why, in the site's own
-/// words, so a reader can say why without a log only the driver's host can
-/// see. No body is kept.
-///
-/// Like a [TextBody]'s text, the driver replaces a lone surrogate or a
-/// noncharacter in [refusedBecause] with U+FFFD before building one.
+/// code word, so a reader can say why without a log only the driver's host
+/// can see; null when the site gave none, or one that is no [SiteReason].
+/// No body is kept.
 final class UnsuccessfulResponse extends WebResponse {
   UnsuccessfulResponse(
     this.status, {
@@ -995,5 +994,5 @@ final class UnsuccessfulResponse extends WebResponse {
 
   @override
   final UnsuccessfulStatus status;
-  final String? refusedBecause;
+  final SiteReason? refusedBecause;
 }

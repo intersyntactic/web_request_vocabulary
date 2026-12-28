@@ -674,14 +674,33 @@ void main() {
       final decoded = decodeWebResponse(
         _overTheWire(
           encodeWebResponse(
-            UnsuccessfulResponse(_unsuccessful(403), refusedBecause: 'no'),
+            UnsuccessfulResponse(
+              _unsuccessful(403),
+              refusedBecause: SiteReason.parse('no'),
+            ),
           ),
         ),
       );
       expect(
         (decoded as UnsuccessfulResponse).refusedBecause,
-        'no',
+        SiteReason.parse('no'),
       ); // cast-ok: test
+    });
+
+    test('refuses a refusedBecause that is no code word', () {
+      for (final text in ['', 'two words', 'x' * 49, 'f00dfeed' * 8]) {
+        expect(
+          () => decodeWebResponse(
+            JsonValue.parse({
+              'outcome': 'unsuccessful',
+              'status': 403,
+              'refusedBecause': text,
+            }),
+          ),
+          _refusing('refusedBecause'),
+          reason: text,
+        );
+      }
     });
 
     test('refuses a body on an unsuccessful response', () {
@@ -875,6 +894,13 @@ void main() {
           decodeWebResponse(JsonValue.parse({'outcome': secret, 'status': 1})),
       'a reason': () =>
           decodeRedirectNotFollowed(JsonValue.parse({'why': secret})),
+      "a site's reason": () => decodeWebResponse(
+        JsonValue.parse({
+          'outcome': 'unsuccessful',
+          'status': 403,
+          'refusedBecause': 'no $secret',
+        }),
+      ),
       'a hop site': () => decodeRedirectNotFollowed(
         JsonValue.parse({'why': 'otherOrigin', 'to': signed}),
       ),

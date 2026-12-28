@@ -10,8 +10,9 @@
 - **Breaking:** a site's reason for refusing is kept only when it is a code
   word: `SiteReason.parse` takes 1 to 48 ASCII letters, digits, `_`, `.` or
   `-`, where it took any text of up to 200 code units. An approval button's
-  secret is 64 characters, so a site that echoes one as its reason can't
-  put a whole one in the logbook.
+  secret is 64 characters, so a whole one is never a `refusedBecause` or
+  quoted in an outcome's `why`. A response body that is kept still holds
+  the site's reason as it sent it.
   - `UnsuccessfulResponse.refusedBecause` is a `SiteReason?`, not a
     `String?`. Its JSON is still the text, and reading refuses any other.
   - `CreationReadingRule.outcomeOf` names a reason that is no code word as

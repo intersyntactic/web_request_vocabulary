@@ -5,7 +5,8 @@
 /// A site can answer with anything it was sent, and a reason is kept in the
 /// logbook. An approval button's secret is 64 characters, so a whole one is
 /// never a reason. A longer text is no reason at all, never cut to fit: a
-/// cut one would hold part of what it was cut from.
+/// cut one would hold part of what it was cut from. This says nothing of a
+/// response body that is kept, which holds what the site sent.
 final class SiteReason implements Comparable<SiteReason> {
   const SiteReason._(this.text);
 

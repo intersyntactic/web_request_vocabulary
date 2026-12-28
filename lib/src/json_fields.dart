@@ -99,6 +99,9 @@ final class KeepsJsonFields extends ResponseBodyRule {
       keepsNumber: _readsBack,
     );
     return switch (kept) {
+      KeptAsText(:final text)
+          when keepsWhetherMorePages && !_isWithinLimits(text) =>
+        const BodyNotJson(),
       KeptAsText(:final text) => TextBody(text),
       NotOneJsonValue() => const BodyNotJson(),
       NotFitting(:final at) => BodyDoesNotFitFields(at),
@@ -113,9 +116,9 @@ sealed class BodyNotKept extends ResponseBody {
 }
 
 /// The body wasn't one JSON value in UTF-8, or was past checked_json's
-/// limits: nested too deep, an object of more than
-/// [jsonObjectKeyCountLimit] keys, or more than [jsonValueCountLimit]
-/// values.
+/// limits, or would be with [KeepsJsonFields.morePagesName] added: nested
+/// too deep, an object of more than [jsonObjectKeyCountLimit] keys, or more
+/// than [jsonValueCountLimit] values.
 final class BodyNotJson extends BodyNotKept {
   const BodyNotJson();
 }
@@ -129,6 +132,18 @@ final class BodyDoesNotFitFields extends BodyNotKept {
   const BodyDoesNotFitFields(this.at);
 
   final JsonPath at;
+}
+
+/// Whether checked_json reads [kept] back. Keeping fields never adds to a
+/// body that was within its limits; adding [KeepsJsonFields.morePagesName]
+/// can take one that was exactly at a limit past it.
+bool _isWithinLimits(String kept) {
+  try {
+    refuseDeepNestingWideObjectsAndTooManyValues(kept);
+    return true;
+  } on FormatException {
+    return false;
+  }
 }
 
 /// Whether checked_json reads [n] back as written: not a whole number from

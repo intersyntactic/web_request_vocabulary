@@ -464,6 +464,43 @@ void main() {
       );
     });
 
+    test('a body that @morePages takes past a limit is kept as none of it', () {
+      final wide = KeepsJsonFields(
+        _fields({
+          for (var i = 0; i < jsonObjectKeyCountLimit; i++)
+            'k$i': const KeptScalar(),
+        }),
+        keepsWhetherMorePages: true,
+      );
+      Map<String, Object?> keys(int count) => {
+        for (var i = 0; i < count; i++) 'k$i': i,
+      };
+      expect(_keep(wide, keys(jsonObjectKeyCountLimit)), isA<BodyNotJson>());
+      final fits = _keep(wide, keys(jsonObjectKeyCountLimit - 1));
+      expect(
+        JsonValue.decode((fits as TextBody).text), // cast-ok: test
+        isA<JsonObject>(),
+      );
+
+      final listed = KeepsJsonFields(
+        _fields({
+          'v': _fields({'i': const KeptScalar()}),
+        }),
+        keepsWhetherMorePages: true,
+      );
+      // Each item is two values, its object and its number; the list and
+      // the object holding it are two more.
+      String items(int count) =>
+          '{"v":[${List.filled(count, '{"i":1}').join(',')}]}';
+      final most = (jsonValueCountLimit - 2) ~/ 2;
+      expect(listed.keepFrom(utf8.encode(items(most))), isA<BodyNotJson>());
+      final body = listed.keepFrom(utf8.encode(items(most - 1)));
+      expect(
+        JsonValue.decode((body as TextBody).text), // cast-ok: test
+        isA<JsonObject>(),
+      );
+    });
+
     test('a body naming @morePages itself cannot set it', () {
       expect(
         _kept(

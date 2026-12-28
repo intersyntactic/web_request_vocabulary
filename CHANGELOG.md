@@ -18,6 +18,9 @@
     one, without quoting it. A rule's `refusedWhen` takes only code words.
   - `CreationReadingRule.reasonLength` is gone; the limit is
     `SiteReason.mostCharacters`.
+- `KeepsJsonFields.keepFrom` no longer returns text checked_json refuses
+  when adding `@morePages` takes a body exactly at one of its limits past
+  it: that body is `BodyNotJson`, as any other past the limits.
 - `SendsBuiltFile`'s doc says what the consent, which caps only the size,
   leaves to whoever grants the request: checking the method, and that the
   trajectory built that file as that content type.

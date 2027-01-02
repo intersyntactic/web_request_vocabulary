@@ -1,5 +1,42 @@
 # Changelog
 
+## 0.15.0
+
+- **Breaking:** depends on is_outcome_vocabulary ^0.6.0, whose
+  `WhatWouldFixIt` has a fourth case, `getApproval`. This package's API
+  returns that package's `Outcome`, so a switch over its `whatWouldFixIt`
+  must handle the new case. `CreationReadingRule.outcomeOf` carries it as it
+  does the others.
+- **Breaking:** `ContentType` is gone. A body's and a saved file's
+  `contentType` is a `MediaType` from is_media_type ^0.1.0, which takes the
+  same text and has the same three constants. This package does not export
+  it. The JSON is unchanged.
+- **Breaking:** depends on is_account_vocabulary ^0.3.0, whose `Account` a
+  request carries. Nothing else here changes for it.
+- **Breaking:** a site's reason for refusing is kept only when it is a code
+  word: `SiteReason.parse` takes 1 to 48 ASCII letters, digits, `_`, `.` or
+  `-`, where it took any text of up to 200 code units. An approval button's
+  secret is 64 characters, so a whole one is never a `refusedBecause` or
+  quoted in an outcome's `why`. A response body that is kept still holds
+  the site's reason as it sent it.
+  - `UnsuccessfulResponse.refusedBecause` is a `SiteReason?`, not a
+    `String?`. Its JSON is still the text, and reading refuses any other.
+  - `CreationReadingRule.outcomeOf` says when the reason in a 2xx body is no
+    code word, without quoting it. On a 4xx or 5xx such a reason reads as
+    none given. A rule's `refusedWhen` takes only code words.
+  - `CreationReadingRule.reasonLength` is gone; the limit is
+    `SiteReason.mostCharacters`.
+- `KeepsJsonFields.keepFrom` no longer returns text checked_json refuses
+  when adding `@morePages` takes a body exactly at one of its limits past
+  it: that body is `BodyNotJson`, as any other past the limits.
+- **Breaking:** `SendsBuiltFile`, a rule's consent to send a built file,
+  names the one method it may be sent by: `upTo(mostBytes, method:)`.
+  `GrantedRequest.sendingBuiltFile` returns null for a request with any
+  other. Its JSON, in a rule row and in a grant, has a required `method`
+  beside `mostBytes`: `post`, `put`, `patch` or `delete`. Whoever grants the
+  request must still check that the trajectory built that file as that
+  content type.
+
 ## 0.14.0
 
 The web driver only makes web requests. A fetched body goes to a file, and

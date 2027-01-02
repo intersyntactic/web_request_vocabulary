@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'package:checked_json/checked_json.dart';
 import 'package:is_content_id/is_content_id.dart';
 import 'package:is_account_vocabulary/is_account_vocabulary.dart';
+import 'package:is_media_type/is_media_type.dart';
 import 'package:is_trajectory_os_user_vocabulary/is_trajectory_os_user_vocabulary.dart';
 import 'package:is_web_address_vocabulary/is_web_address_vocabulary.dart';
 
@@ -10,6 +11,7 @@ import 'json_fields_to_keep.dart';
 import 'refusal_boundary.dart';
 import 'web.dart';
 import 'saved_and_built_files.dart';
+import 'site_reason.dart';
 
 // Every public decoder takes a [JsonValue] and reads it through
 // readOrRefuse, so a refusal is a JsonFieldException naming the field by
@@ -28,12 +30,12 @@ Method decodeMethod(JsonValue json) => parsedOrRefuse(
   DecodedValueKind.method,
 );
 
-// ContentType
+// Content type
 
-Object? encodeContentType(ContentType type) => type.value;
+Object? encodeContentType(MediaType type) => type.value;
 
-ContentType decodeContentType(JsonValue json) =>
-    parsedOrRefuse(json, ContentType.parse, DecodedValueKind.contentType);
+MediaType decodeContentType(JsonValue json) =>
+    parsedOrRefuse(json, MediaType.parse, DecodedValueKind.contentType);
 
 // RequestBody
 
@@ -159,7 +161,11 @@ Object? encodeGrantedRequest(GrantedRequest request) => {
   if (request.savesToFile case GrantedFileSave(:final consent, :final suit))
     'savesToFile': {'mostBytes': consent.mostBytes, 'suit': suit.name},
   if (request.sendsBuiltFile case GrantedFileSend(:final consent, :final suit))
-    'sendsBuiltFile': {'mostBytes': consent.mostBytes, 'suit': suit.name},
+    'sendsBuiltFile': {
+      'mostBytes': consent.mostBytes,
+      'method': encodeMethod(consent.method.method),
+      'suit': suit.name,
+    },
 };
 
 /// A granted request read back, as a driver's service receives it: the
@@ -330,9 +336,9 @@ GrantedRequest _savingToFile(
 }
 
 /// A [GrantedRequest.sendingBuiltFile] read back, refusing at the field
-/// that doesn't fit: a request whose body is not a built file, a redirect
-/// rule other than `none`, or a `keeps` rule that doesn't pair with the
-/// request.
+/// that doesn't fit: a request whose body is not a built file, a consent
+/// to another method, a redirect rule other than `none`, or a `keeps` rule
+/// that doesn't pair with the request.
 GrantedRequest _sendingBuiltFile(
   ProposedRequest proposed,
   (RedirectRule, JsonValue) redirects,
@@ -342,7 +348,7 @@ GrantedRequest _sendingBuiltFile(
   final (redirectRule, redirectsJson) = redirects;
   final (bodyRule, keepsJson) = keeps;
   final (sends, suit) = _decodeGrantedSend(sendsJson);
-  if (proposed.body is! BuiltFile) {
+  if (proposed.body is! BuiltFile || proposed.method != sends.method.method) {
     throw JsonFieldException.at(
       sendsJson.path,
       const WantedPhrase('consent that fits this request'),
@@ -383,10 +389,11 @@ SavesBodyToFile decodeSavesBodyToFile(JsonValue json) => readOrRefuse(
 
 Object? encodeSendsBuiltFile(SendsBuiltFile sends) => {
   'mostBytes': sends.mostBytes,
+  'method': encodeMethod(sends.method.method),
 };
 
 /// A rule's consent to send a built file, read back: `mostBytes`, 1 to
-/// 16 MiB, and nothing else.
+/// 16 MiB, and `method`, any but `get`, and nothing else.
 SendsBuiltFile decodeSendsBuiltFile(JsonValue json) => readOrRefuse(
   json,
   DecodedValueKind.sendsBuiltFile,
@@ -408,20 +415,12 @@ SendsBuiltFile decodeSendsBuiltFile(JsonValue json) => readOrRefuse(
       );
     });
 
-/// A file send's consent as a grant carries it: `mostBytes` and the
-/// required `suit`, and nothing else.
+/// A file send's consent as a grant carries it: what [_sendsFrom] reads
+/// and the required `suit`, and nothing else.
 (SendsBuiltFile, NumberedSuit) _decodeGrantedSend(JsonValue json) =>
-    json.asObject().strictly((r) {
-      final most = r.value('mostBytes');
-      return (
-        SendsBuiltFile.upTo(most.asInteger()) ??
-            (throw JsonFieldException.at(
-              most.path,
-              const WantedPhrase('a whole number from 1 to 16777216'),
-            )),
-        r.parsed('suit', NumberedSuit.parse, _suitWanted),
-      );
-    });
+    json.asObject().strictly(
+      (r) => (_sendsFrom(r), r.parsed('suit', NumberedSuit.parse, _suitWanted)),
+    );
 
 const _suitWanted = WantedPhrase('a numbered suit, <agency>-suit-<n>');
 
@@ -434,14 +433,24 @@ SavesBodyToFile _decodeSaves(JsonValue json) => json.asObject().strictly((r) {
       ));
 });
 
-SendsBuiltFile _decodeSends(JsonValue json) => json.asObject().strictly((r) {
+SendsBuiltFile _decodeSends(JsonValue json) =>
+    json.asObject().strictly(_sendsFrom);
+
+/// The consent to send a built file that [r] holds: `mostBytes` and
+/// `method`, both required.
+SendsBuiltFile _sendsFrom(RecordingJsonReader r) {
   final most = r.value('mostBytes');
-  return SendsBuiltFile.upTo(most.asInteger()) ??
+  final method = r.parsed(
+    'method',
+    (name) => Method.values.asNameMap()[name]?.changing,
+    const WantedPhrase('"post", "put", "patch" or "delete"'),
+  );
+  return SendsBuiltFile.upTo(most.asInteger(), method: method) ??
       (throw JsonFieldException.at(
         most.path,
         const WantedPhrase('a whole number from 1 to 16777216'),
       ));
-});
+}
 
 /// A [ProposedRequest.fetchingToFile] read back: a GET keeping nothing.
 ProposedRequest _fetchToFile(
@@ -746,7 +755,7 @@ Object? encodeWebResponse(WebResponse response) => {
     },
     UnsuccessfulResponse(:final refusedBecause) => {
       'outcome': _Outcome.unsuccessful.name,
-      'refusedBecause': ?refusedBecause,
+      'refusedBecause': ?refusedBecause?.text,
     },
   },
   'status': response.status.code,
@@ -800,7 +809,11 @@ WebResponse decodeWebResponse(JsonValue json) => readOrRefuse(
             const WantedPhrase('a 1xx, 4xx or 5xx status'),
           ),
         },
-        refusedBecause: r.stringOrNull('refusedBecause'),
+        refusedBecause: r.parsedOrNull(
+          'refusedBecause',
+          SiteReason.parse,
+          siteReasonWanted,
+        ),
         redirects: redirects,
       ),
     };
@@ -824,7 +837,7 @@ SuccessfulResponse _successful(
               sizeInBytes: size.asInteger(),
               contentType: f.parsedOrNull(
                 'contentType',
-                ContentType.parse,
+                MediaType.parse,
                 const WantedPhrase('a media type'),
               ),
             ) ??

@@ -3,6 +3,7 @@ import 'dart:typed_data';
 
 import 'package:checked_json/checked_json.dart';
 import 'package:is_account_vocabulary/is_account_vocabulary.dart';
+import 'package:is_media_type/is_media_type.dart';
 import 'package:is_web_address_vocabulary/is_web_address_vocabulary.dart';
 import 'package:is_web_request_vocabulary/is_web_request_vocabulary.dart';
 import 'package:test/test.dart';
@@ -85,7 +86,7 @@ void main() {
     method: ChangingMethod.post,
     path: WebPath.parse('/v1/messages?x=1')!,
     account: Account.parse('some-bot'),
-    body: TextRequestBody.of('{"text":"hi"}', ContentType.json)!,
+    body: TextRequestBody.of('{"text":"hi"}', MediaType.json)!,
     keep: BodyToKeep.text,
   );
 
@@ -126,7 +127,7 @@ void main() {
       expect(decoded.path, proposed.path);
       expect(decoded.account, proposed.account);
       expect(_textOf(decoded.body), _textOf(proposed.body));
-      expect(decoded.body?.contentType, ContentType.json);
+      expect(decoded.body?.contentType, MediaType.json);
       expect(decoded.keep, proposed.keep);
     });
 
@@ -227,7 +228,7 @@ void main() {
               ProposedRequest.change(
                 origin,
                 method: method,
-                body: TextRequestBody.of('x', ContentType.textPlain)!,
+                body: TextRequestBody.of('x', MediaType.textPlain)!,
               ),
             ),
           ),
@@ -674,14 +675,33 @@ void main() {
       final decoded = decodeWebResponse(
         _overTheWire(
           encodeWebResponse(
-            UnsuccessfulResponse(_unsuccessful(403), refusedBecause: 'no'),
+            UnsuccessfulResponse(
+              _unsuccessful(403),
+              refusedBecause: SiteReason.parse('no'),
+            ),
           ),
         ),
       );
       expect(
         (decoded as UnsuccessfulResponse).refusedBecause,
-        'no',
+        SiteReason.parse('no'),
       ); // cast-ok: test
+    });
+
+    test('refuses a refusedBecause that is no code word', () {
+      for (final text in ['', 'two words', 'x' * 49, 'f00dfeed' * 8]) {
+        expect(
+          () => decodeWebResponse(
+            JsonValue.parse({
+              'outcome': 'unsuccessful',
+              'status': 403,
+              'refusedBecause': text,
+            }),
+          ),
+          _refusing('refusedBecause'),
+          reason: text,
+        );
+      }
     });
 
     test('refuses a body on an unsuccessful response', () {
@@ -875,6 +895,13 @@ void main() {
           decodeWebResponse(JsonValue.parse({'outcome': secret, 'status': 1})),
       'a reason': () =>
           decodeRedirectNotFollowed(JsonValue.parse({'why': secret})),
+      "a site's reason": () => decodeWebResponse(
+        JsonValue.parse({
+          'outcome': 'unsuccessful',
+          'status': 403,
+          'refusedBecause': 'no $secret',
+        }),
+      ),
       'a hop site': () => decodeRedirectNotFollowed(
         JsonValue.parse({'why': 'otherOrigin', 'to': signed}),
       ),

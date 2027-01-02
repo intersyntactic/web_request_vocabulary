@@ -2,6 +2,7 @@ import 'dart:convert';
 
 import 'package:checked_json/checked_json.dart';
 import 'package:is_account_vocabulary/is_account_vocabulary.dart';
+import 'package:is_media_type/is_media_type.dart';
 import 'package:is_web_address_vocabulary/is_web_address_vocabulary.dart';
 import 'package:is_web_request_vocabulary/is_web_request_vocabulary.dart';
 import 'package:test/test.dart';
@@ -112,7 +113,7 @@ void main() {
       graph,
       method: ChangingMethod.post,
       path: WebPath.parse('/v1.0/me/messages')!,
-      body: TextRequestBody.of('{}', ContentType.parse('application/json')!)!,
+      body: TextRequestBody.of('{}', MediaType.parse('application/json')!)!,
       keep: BodyToKeep.none,
     );
 

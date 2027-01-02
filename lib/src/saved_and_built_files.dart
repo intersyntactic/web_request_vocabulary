@@ -1,4 +1,5 @@
 import 'package:is_content_id/is_content_id.dart';
+import 'package:is_media_type/is_media_type.dart';
 
 import 'web.dart';
 
@@ -54,40 +55,48 @@ final class SavedFile {
   static SavedFile? of({
     required ObjectId sha256,
     required int sizeInBytes,
-    ContentType? contentType,
+    MediaType? contentType,
   }) => sizeInBytes >= 0 && sizeInBytes <= SavesBodyToFile.largestCap
       ? SavedFile._(sha256, sizeInBytes, contentType)
       : null;
 
   final ObjectId sha256;
   final int sizeInBytes;
-  final ContentType? contentType;
+  final MediaType? contentType;
 }
 
 // Sending a built file
 
-/// A flight rule's consent to send a [BuiltFile] of at most [mostBytes]:
-/// what [GrantedRequest.sendingBuiltFile] needs, and what the grant carries
-/// to the driver.
+/// A flight rule's consent to send a [BuiltFile] of at most [mostBytes] by
+/// [method]: what [GrantedRequest.sendingBuiltFile] needs, which grants a
+/// request with no other method, and what the grant carries to the driver.
+///
+/// Whoever grants the request must still check that its trajectory built
+/// that file as that [BuiltFile.contentType].
 final class SendsBuiltFile {
-  const SendsBuiltFile._(this.mostBytes);
+  const SendsBuiltFile._(this.mostBytes, this.method);
 
   /// The most bytes any rule may let a driver send from one built file.
   static const largestCap = 16 * 1024 * 1024;
 
-  /// Consent to send up to [mostBytes], or null unless it is 1 to
-  /// [largestCap].
-  static SendsBuiltFile? upTo(int mostBytes) =>
-      mostBytes >= 1 && mostBytes <= largestCap
-      ? SendsBuiltFile._(mostBytes)
+  /// Consent to send up to [mostBytes] by [method], or null unless
+  /// [mostBytes] is 1 to [largestCap].
+  static SendsBuiltFile? upTo(
+    int mostBytes, {
+    required ChangingMethod method,
+  }) => mostBytes >= 1 && mostBytes <= largestCap
+      ? SendsBuiltFile._(mostBytes, method)
       : null;
 
   final int mostBytes;
+  final ChangingMethod method;
 
   @override
   bool operator ==(Object other) =>
-      other is SendsBuiltFile && other.mostBytes == mostBytes;
+      other is SendsBuiltFile &&
+      other.mostBytes == mostBytes &&
+      other.method == method;
 
   @override
-  int get hashCode => mostBytes.hashCode;
+  int get hashCode => Object.hash(mostBytes, method);
 }

@@ -38,6 +38,9 @@ final _teams = _rule(
 
 SiteReason _site(String text) => SiteReason.parse(text)!;
 
+/// The shape of the secret an approval button carries.
+final _buttonSecret = 'f00dfeed' * 8;
+
 /// Slack: only 429 a refusal, `ok` and `error` in a 2xx, the id at `ts`;
 /// `channel_not_found`, `not_in_channel` and `rate_limited` mean nothing
 /// was posted; any other reason may come after the message posted.
@@ -72,7 +75,7 @@ Outcome<WebResponse> _failed(int code, {String? because}) => Ran(
   UnsuccessfulResponse(switch (ResponseStatus.parse(code)) {
     final UnsuccessfulStatus status => status,
     _ => fail('not unsuccessful: $code'),
-  }, refusedBecause: because),
+  }, refusedBecause: because == null ? null : _site(because)),
 );
 
 /// A request whose answer never came: the connection dropped or timed out.
@@ -90,16 +93,34 @@ List<String>? _ids(Outcome<List<CreatedId>> outcome) => switch (outcome) {
 
 void main() {
   group('SiteReason', () {
-    test('is 1 to reasonLength code units', () {
-      expect(SiteReason.parse(''), isNull);
-      expect(
-        SiteReason.parse('x' * CreationReadingRule.reasonLength),
-        isNotNull,
-      );
-      expect(
-        SiteReason.parse('x' * (CreationReadingRule.reasonLength + 1)),
-        isNull,
-      );
+    test('is 1 to 48 letters, digits, "_", "." or "-"', () {
+      for (final text in [
+        'x' * 48,
+        'channel_not_found',
+        'ConversationNotFound',
+        'invalid-request.v2',
+        '190',
+      ]) {
+        expect(SiteReason.parse(text)?.text, text);
+      }
+      for (final text in [
+        '',
+        'x' * 49,
+        'two words',
+        'channel_not_found\n',
+        '\nchannel_not_found',
+        'a:b',
+        'a/b',
+        'é',
+        '😀',
+      ]) {
+        expect(SiteReason.parse(text), isNull, reason: text);
+      }
+    });
+
+    test('is never a 64-character button secret, in hex or base64url', () {
+      expect(SiteReason.parse(_buttonSecret), isNull);
+      expect(SiteReason.parse('${_buttonSecret.substring(0, 60)}-_.x'), isNull);
     });
   });
 
@@ -298,14 +319,22 @@ void main() {
         }
       });
 
-      test('a long reason is clipped', () {
-        final outcome = _slack.outcomeOf([
-          _ok(jsonEncode({'ok': false, 'error': 'x' * 1000})),
-        ]);
-        expect(
-          (outcome as StoppedPartway<List<CreatedId>>).why.length,
-          lessThan(CreationReadingRule.reasonLength + 80),
-        );
+      test('a reason that is no code word is said to be one, not quoted', () {
+        for (final text in [
+          _buttonSecret,
+          'tok ${_buttonSecret.substring(0, 30)}',
+          'tok' * 300,
+        ]) {
+          for (final id in [null, '1.2']) {
+            final outcome = _slack.outcomeOf([
+              _ok(jsonEncode({'ok': false, 'error': text, 'ts': ?id})),
+            ]);
+            final why = (outcome as StoppedPartway<List<CreatedId>>).why;
+            expect(why, contains('a reason that is no code word, not kept'));
+            expect(why, isNot(contains('tok')));
+            expect(why, isNot(contains(_buttonSecret.substring(0, 8))));
+          }
+        }
       });
 
       test('false with a reason not listed: StoppedPartway', () {
@@ -314,7 +343,6 @@ void main() {
           'fatal_error',
           'a_code_slack_adds_later',
           'Channel_Not_Found',
-          'channel_not_found ',
           'channel',
         ]) {
           final outcome = _slack.outcomeOf([
@@ -348,7 +376,7 @@ void main() {
       });
 
       test('a body reason over the bound is not cut to match a listed one', () {
-        final long = 'x' * (CreationReadingRule.reasonLength + 1);
+        final long = 'x' * (SiteReason.mostCharacters + 1);
         final rule = _rule(
           refusingStatuses: const [],
           okField: OkField(
@@ -551,22 +579,6 @@ void main() {
       expect(outcome, isA<StoppedPartway<List<CreatedId>>>());
       expect(_ids(outcome), ['a']);
     });
-
-    test('a clipped reason never ends in half a surrogate pair', () {
-      final outcome = _slack.outcomeOf([
-        _ok(
-          jsonEncode({
-            'ok': false,
-            'error': '${'x' * (CreationReadingRule.reasonLength - 1)}😀 more',
-          }),
-        ),
-      ]);
-      final why = (outcome as StoppedPartway<List<CreatedId>>).why;
-      final cut = why.indexOf('…');
-      final last = why.codeUnitAt(cut - 1);
-      expect(last >= 0xd800 && last <= 0xdbff, isFalse);
-      expect(why, contains('x…'));
-    });
   });
 
   group('whatWouldFixIt', () {
@@ -596,6 +608,25 @@ void main() {
       expect(fixOf(_teams.outcomeOf([waitStopped])), WhatWouldFixIt.wait);
       expect(fixOf(_teams.outcomeOf([_timedOut])), isNull);
     });
+
+    for (final fix in WhatWouldFixIt.values) {
+      test('${fix.name}: carried when it is the only fix, and dropped '
+          'beside another', () {
+        final refused = NothingRan('refused', whatWouldFixIt: fix);
+        final stopped = StoppedPartway<WebResponse>(
+          why: 'stopped',
+          done: null,
+          whatWouldFixIt: fix,
+        );
+        expect(fixOf(_teams.outcomeOf([refused])), fix);
+        expect(fixOf(_teams.outcomeOf([refused, stopped])), fix);
+        for (final other in WhatWouldFixIt.values) {
+          if (other == fix) continue;
+          final differs = NothingRan('differs', whatWouldFixIt: other);
+          expect(fixOf(_teams.outcomeOf([refused, differs])), isNull);
+        }
+      });
+    }
 
     test('every failed request agrees: kept', () {
       expect(
@@ -885,14 +916,14 @@ void main() {
           '{"refusingStatuses": [], "createdAt": ["id"], '
           '"ok": {"at": ["ok"], "reason": {"at": ["e"], '
           '"refusedWhen": ["$reason"]}}}';
-      final atBound = 'x' * CreationReadingRule.reasonLength;
+      final atBound = 'x' * SiteReason.mostCharacters;
       expect(
         CreationReadingRule.fromJson(JsonValue.decode(rule(atBound))),
         isA<CreationReadingRule>(),
       );
       expect(
         refusal(rule('${atBound}x')),
-        contains('1 to ${CreationReadingRule.reasonLength} UTF-16 code units'),
+        contains('1 to ${SiteReason.mostCharacters} letters'),
       );
     });
 

@@ -21,8 +21,9 @@
   the site's reason as it sent it.
   - `UnsuccessfulResponse.refusedBecause` is a `SiteReason?`, not a
     `String?`. Its JSON is still the text, and reading refuses any other.
-  - `CreationReadingRule.outcomeOf` names a reason that is no code word as
-    one, without quoting it. A rule's `refusedWhen` takes only code words.
+  - `CreationReadingRule.outcomeOf` says when the reason in a 2xx body is no
+    code word, without quoting it. On a 4xx or 5xx such a reason reads as
+    none given. A rule's `refusedWhen` takes only code words.
   - `CreationReadingRule.reasonLength` is gone; the limit is
     `SiteReason.mostCharacters`.
 - `KeepsJsonFields.keepFrom` no longer returns text checked_json refuses

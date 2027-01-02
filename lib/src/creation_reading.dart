@@ -155,8 +155,9 @@ final class CreationReadingRule {
   ///
   /// A response that came after a redirect is never read: its body is
   /// another site's, not the one this rule describes. The outcome carries
-  /// ids and [SiteReason]s, never a body; where a site's reason is not a
-  /// [SiteReason], `why` says so without quoting it.
+  /// ids and [SiteReason]s, never a body. Where the reason in a 2xx body is
+  /// not a [SiteReason], `why` says so without quoting it; for any other
+  /// answer the driver dropped it, so `why` reads as if none was given.
   ///
   /// Its `whatWouldFixIt` is the one every request that created nothing or
   /// may have gave, and null when they differ or any gave none: one fix

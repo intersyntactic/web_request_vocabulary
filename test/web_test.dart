@@ -42,42 +42,6 @@ void main() {
     )!.decide(hop, alreadyFollowed: alreadyFollowed);
   }
 
-  group('ContentType', () {
-    for (final raw in [
-      'application/json',
-      'text/plain; charset=utf-8',
-      'application/vnd.api+json',
-      'multipart/form-data; boundary="a b"',
-    ]) {
-      test('parses $raw', () => expect(ContentType.parse(raw)?.value, raw));
-    }
-
-    for (final raw in [
-      '',
-      'json',
-      ' application/json',
-      'application/json ',
-      'application/jsön',
-      'application/json\r\nhost: evil.example',
-      'text/plain; charset',
-      'a/b/c',
-    ]) {
-      test('refuses ${Uri.encodeComponent(raw)}', () {
-        expect(ContentType.parse(raw), isNull);
-      });
-    }
-
-    test('the named types parse as themselves', () {
-      for (final type in [
-        ContentType.json,
-        ContentType.formUrlEncoded,
-        ContentType.textPlain,
-      ]) {
-        expect(ContentType.parse(type.value), type);
-      }
-    });
-  });
-
   group('ProposedRequest', () {
     test('defaults path to WebPath.root and sends no body', () {
       final proposed = ProposedRequest.get(origin);

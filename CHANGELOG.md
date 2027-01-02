@@ -7,6 +7,12 @@
   returns that package's `Outcome`, so a switch over its `whatWouldFixIt`
   must handle the new case. `CreationReadingRule.outcomeOf` carries it as it
   does the others.
+- **Breaking:** `ContentType` is gone. A body's and a saved file's
+  `contentType` is a `MediaType` from is_media_type ^0.1.0, which takes the
+  same text and has the same three constants. This package does not export
+  it. The JSON is unchanged.
+- **Breaking:** depends on is_account_vocabulary ^0.3.0, whose `Account` a
+  request carries. Nothing else here changes for it.
 - **Breaking:** a site's reason for refusing is kept only when it is a code
   word: `SiteReason.parse` takes 1 to 48 ASCII letters, digits, `_`, `.` or
   `-`, where it took any text of up to 200 code units. An approval button's

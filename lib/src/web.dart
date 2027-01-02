@@ -4,6 +4,7 @@ import 'dart:typed_data';
 import 'package:checked_json/checked_json.dart';
 import 'package:is_content_id/is_content_id.dart';
 import 'package:is_account_vocabulary/is_account_vocabulary.dart';
+import 'package:is_media_type/is_media_type.dart';
 import 'package:is_trajectory_os_user_vocabulary/is_trajectory_os_user_vocabulary.dart';
 import 'package:is_web_address_vocabulary/is_web_address_vocabulary.dart';
 
@@ -45,44 +46,6 @@ enum ChangingMethod {
   final Method method;
 }
 
-/// A request body's media type, sent as its `content-type`: a
-/// `type/subtype` with optional `; name=value` parameters, in visible
-/// ASCII with spaces and tabs only around a `;` or inside a quoted value,
-/// so dart:io can always send it.
-final class ContentType {
-  const ContentType._(this.value);
-
-  static const json = ContentType._('application/json');
-  static const formUrlEncoded = ContentType._(
-    'application/x-www-form-urlencoded',
-  );
-  static const textPlain = ContentType._('text/plain; charset=utf-8');
-
-  /// [raw] as a media type, or null unless it is `type/subtype` made of
-  /// HTTP tokens, each parameter a token `=` a token or a quoted string,
-  /// with no leading or trailing whitespace.
-  static ContentType? parse(String raw) =>
-      _mediaType.hasMatch(raw) ? ContentType._(raw) : null;
-
-  static const _token = r"[!#$%&'*+\-.^_`|~0-9A-Za-z]+";
-  static const _quoted = r'"(?:[\t \x21\x23-\x5b\x5d-\x7e]|\\[\t\x20-\x7e])*"';
-  static final _mediaType = RegExp(
-    '^$_token/$_token(?:[ \t]*;[ \t]*$_token=(?:$_token|$_quoted))*\$',
-  );
-
-  final String value;
-
-  @override
-  bool operator ==(Object other) =>
-      other is ContentType && other.value == value;
-
-  @override
-  int get hashCode => value.hashCode;
-
-  @override
-  String toString() => value;
-}
-
 /// What a [ProposedRequest] sends, as [contentType]: [TextRequestBody],
 /// text written into the request, or [BuiltFile], a file a program built
 /// that the driver sends byte for byte. A request carries no other header
@@ -91,7 +54,7 @@ final class ContentType {
 sealed class RequestBody {
   const RequestBody();
 
-  ContentType get contentType;
+  MediaType get contentType;
 }
 
 /// [text], sent as [contentType]. [text] never holds a lone surrogate or a
@@ -103,13 +66,13 @@ final class TextRequestBody extends RequestBody {
   /// (half of a UTF-16 pair) or a noncharacter such as U+FFFE. `jsonEncode`
   /// escapes the first but writes the second as it is, so JSON it wrote can
   /// still be refused here.
-  static TextRequestBody? of(String text, ContentType contentType) =>
+  static TextRequestBody? of(String text, MediaType contentType) =>
       isInterchangeText(text) ? TextRequestBody._(text, contentType) : null;
 
   final String text;
 
   @override
-  final ContentType contentType;
+  final MediaType contentType;
 }
 
 /// The file in the built files of the request's trajectory named by
@@ -122,7 +85,7 @@ final class BuiltFile extends RequestBody {
   final ObjectId sha256;
 
   @override
-  final ContentType contentType;
+  final MediaType contentType;
 
   @override
   bool operator ==(Object other) =>

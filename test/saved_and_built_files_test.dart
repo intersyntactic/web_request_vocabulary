@@ -2,6 +2,7 @@ import 'dart:convert';
 
 import 'package:checked_json/checked_json.dart';
 import 'package:is_content_id/is_content_id.dart';
+import 'package:is_media_type/is_media_type.dart';
 import 'package:is_trajectory_os_user_vocabulary/is_trajectory_os_user_vocabulary.dart';
 import 'package:is_web_address_vocabulary/is_web_address_vocabulary.dart';
 import 'package:is_web_request_vocabulary/is_web_request_vocabulary.dart';
@@ -44,7 +45,7 @@ final _ok = switch (ResponseStatus.parse(200)) {
   final SuccessfulStatus s => s,
   _ => fail('200 is successful'),
 };
-final _docx = ContentType.parse(
+final _docx = MediaType.parse(
   'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
 )!;
 
@@ -136,10 +137,10 @@ void main() {
 
   group('TextRequestBody', () {
     test('refuses text JSON cannot carry', () {
-      expect(TextRequestBody.of('{"a":1}', ContentType.json)?.text, '{"a":1}');
+      expect(TextRequestBody.of('{"a":1}', MediaType.json)?.text, '{"a":1}');
       for (final bad in ['a\ud800b', 'a\udc00', 'a\ufffeb', 'a\u{1fffe}']) {
         expect(
-          TextRequestBody.of(bad, ContentType.textPlain),
+          TextRequestBody.of(bad, MediaType.textPlain),
           isNull,
           reason: jsonEncode(bad),
         );
@@ -338,7 +339,7 @@ void main() {
     });
 
     test('a text body writes text and its type', () {
-      expect(encodeRequestBody(TextRequestBody.of('{}', ContentType.json)!), {
+      expect(encodeRequestBody(TextRequestBody.of('{}', MediaType.json)!), {
         'text': '{}',
         'contentType': 'application/json',
       });
@@ -445,7 +446,7 @@ void main() {
       );
       final text = encodeGrantedRequest(
         GrantedRequest.under(
-          _put(body: TextRequestBody.of('{}', ContentType.json)),
+          _put(body: TextRequestBody.of('{}', MediaType.json)),
           const FollowsNoRedirect(),
           keeps: _keeps,
         )!,

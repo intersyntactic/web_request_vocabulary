@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'package:checked_json/checked_json.dart';
 import 'package:is_content_id/is_content_id.dart';
 import 'package:is_account_vocabulary/is_account_vocabulary.dart';
+import 'package:is_media_type/is_media_type.dart';
 import 'package:is_trajectory_os_user_vocabulary/is_trajectory_os_user_vocabulary.dart';
 import 'package:is_web_address_vocabulary/is_web_address_vocabulary.dart';
 
@@ -29,12 +30,12 @@ Method decodeMethod(JsonValue json) => parsedOrRefuse(
   DecodedValueKind.method,
 );
 
-// ContentType
+// Content type
 
-Object? encodeContentType(ContentType type) => type.value;
+Object? encodeContentType(MediaType type) => type.value;
 
-ContentType decodeContentType(JsonValue json) =>
-    parsedOrRefuse(json, ContentType.parse, DecodedValueKind.contentType);
+MediaType decodeContentType(JsonValue json) =>
+    parsedOrRefuse(json, MediaType.parse, DecodedValueKind.contentType);
 
 // RequestBody
 
@@ -829,7 +830,7 @@ SuccessfulResponse _successful(
               sizeInBytes: size.asInteger(),
               contentType: f.parsedOrNull(
                 'contentType',
-                ContentType.parse,
+                MediaType.parse,
                 const WantedPhrase('a media type'),
               ),
             ) ??

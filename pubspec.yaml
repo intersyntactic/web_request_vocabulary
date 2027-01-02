@@ -12,7 +12,8 @@ dependencies:
   checked_json: ^0.7.6
   is_content_id: ^0.2.1
   is_outcome_vocabulary: ^0.6.0
-  is_account_vocabulary: ^0.2.0
+  is_account_vocabulary: ^0.3.0
+  is_media_type: ^0.1.0
   is_web_address_vocabulary: ^0.4.5
   is_trajectory_os_user_vocabulary: ^0.4.0
 
@@ -20,3 +21,19 @@ dev_dependencies:
   analyzer: ^14.7.0
   lints: ^6.1.0
   test: ^1.25.0
+
+# Not on pub.dev yet. Each goes once its version is published, and all of
+# them before this package is.
+dependency_overrides:
+  is_account_vocabulary:
+    git:
+      url: https://github.com/intersyntactic/account_vocabulary
+      ref: 514a5a9876c3a947a39356f54ba69315215de676
+  is_media_type:
+    git:
+      url: https://github.com/intersyntactic/media_type
+      ref: 9e8fa845f57ae1046d7dda0b38cc75186a2bb973
+  is_outcome_vocabulary:
+    git:
+      url: https://github.com/intersyntactic/outcome_vocabulary
+      ref: a82e572bfc2dc8f35704537974bb84537f9860c7

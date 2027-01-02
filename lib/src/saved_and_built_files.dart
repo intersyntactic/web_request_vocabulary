@@ -1,4 +1,5 @@
 import 'package:is_content_id/is_content_id.dart';
+import 'package:is_media_type/is_media_type.dart';
 
 import 'web.dart';
 
@@ -54,14 +55,14 @@ final class SavedFile {
   static SavedFile? of({
     required ObjectId sha256,
     required int sizeInBytes,
-    ContentType? contentType,
+    MediaType? contentType,
   }) => sizeInBytes >= 0 && sizeInBytes <= SavesBodyToFile.largestCap
       ? SavedFile._(sha256, sizeInBytes, contentType)
       : null;
 
   final ObjectId sha256;
   final int sizeInBytes;
-  final ContentType? contentType;
+  final MediaType? contentType;
 }
 
 // Sending a built file

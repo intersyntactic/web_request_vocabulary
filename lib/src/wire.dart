@@ -161,7 +161,11 @@ Object? encodeGrantedRequest(GrantedRequest request) => {
   if (request.savesToFile case GrantedFileSave(:final consent, :final suit))
     'savesToFile': {'mostBytes': consent.mostBytes, 'suit': suit.name},
   if (request.sendsBuiltFile case GrantedFileSend(:final consent, :final suit))
-    'sendsBuiltFile': {'mostBytes': consent.mostBytes, 'suit': suit.name},
+    'sendsBuiltFile': {
+      'mostBytes': consent.mostBytes,
+      'method': encodeMethod(consent.method.method),
+      'suit': suit.name,
+    },
 };
 
 /// A granted request read back, as a driver's service receives it: the
@@ -332,9 +336,9 @@ GrantedRequest _savingToFile(
 }
 
 /// A [GrantedRequest.sendingBuiltFile] read back, refusing at the field
-/// that doesn't fit: a request whose body is not a built file, a redirect
-/// rule other than `none`, or a `keeps` rule that doesn't pair with the
-/// request.
+/// that doesn't fit: a request whose body is not a built file, a consent
+/// to another method, a redirect rule other than `none`, or a `keeps` rule
+/// that doesn't pair with the request.
 GrantedRequest _sendingBuiltFile(
   ProposedRequest proposed,
   (RedirectRule, JsonValue) redirects,
@@ -344,7 +348,7 @@ GrantedRequest _sendingBuiltFile(
   final (redirectRule, redirectsJson) = redirects;
   final (bodyRule, keepsJson) = keeps;
   final (sends, suit) = _decodeGrantedSend(sendsJson);
-  if (proposed.body is! BuiltFile) {
+  if (proposed.body is! BuiltFile || proposed.method != sends.method.method) {
     throw JsonFieldException.at(
       sendsJson.path,
       const WantedPhrase('consent that fits this request'),
@@ -385,10 +389,11 @@ SavesBodyToFile decodeSavesBodyToFile(JsonValue json) => readOrRefuse(
 
 Object? encodeSendsBuiltFile(SendsBuiltFile sends) => {
   'mostBytes': sends.mostBytes,
+  'method': encodeMethod(sends.method.method),
 };
 
 /// A rule's consent to send a built file, read back: `mostBytes`, 1 to
-/// 16 MiB, and nothing else.
+/// 16 MiB, and `method`, any but `get`, and nothing else.
 SendsBuiltFile decodeSendsBuiltFile(JsonValue json) => readOrRefuse(
   json,
   DecodedValueKind.sendsBuiltFile,
@@ -410,20 +415,12 @@ SendsBuiltFile decodeSendsBuiltFile(JsonValue json) => readOrRefuse(
       );
     });
 
-/// A file send's consent as a grant carries it: `mostBytes` and the
-/// required `suit`, and nothing else.
+/// A file send's consent as a grant carries it: what [_sendsFrom] reads
+/// and the required `suit`, and nothing else.
 (SendsBuiltFile, NumberedSuit) _decodeGrantedSend(JsonValue json) =>
-    json.asObject().strictly((r) {
-      final most = r.value('mostBytes');
-      return (
-        SendsBuiltFile.upTo(most.asInteger()) ??
-            (throw JsonFieldException.at(
-              most.path,
-              const WantedPhrase('a whole number from 1 to 16777216'),
-            )),
-        r.parsed('suit', NumberedSuit.parse, _suitWanted),
-      );
-    });
+    json.asObject().strictly(
+      (r) => (_sendsFrom(r), r.parsed('suit', NumberedSuit.parse, _suitWanted)),
+    );
 
 const _suitWanted = WantedPhrase('a numbered suit, <agency>-suit-<n>');
 
@@ -436,14 +433,24 @@ SavesBodyToFile _decodeSaves(JsonValue json) => json.asObject().strictly((r) {
       ));
 });
 
-SendsBuiltFile _decodeSends(JsonValue json) => json.asObject().strictly((r) {
+SendsBuiltFile _decodeSends(JsonValue json) =>
+    json.asObject().strictly(_sendsFrom);
+
+/// The consent to send a built file that [r] holds: `mostBytes` and
+/// `method`, both required.
+SendsBuiltFile _sendsFrom(RecordingJsonReader r) {
   final most = r.value('mostBytes');
-  return SendsBuiltFile.upTo(most.asInteger()) ??
+  final method = r.parsed(
+    'method',
+    (name) => Method.values.asNameMap()[name]?.changing,
+    const WantedPhrase('"post", "put", "patch" or "delete"'),
+  );
+  return SendsBuiltFile.upTo(most.asInteger(), method: method) ??
       (throw JsonFieldException.at(
         most.path,
         const WantedPhrase('a whole number from 1 to 16777216'),
       ));
-});
+}
 
 /// A [ProposedRequest.fetchingToFile] read back: a GET keeping nothing.
 ProposedRequest _fetchToFile(

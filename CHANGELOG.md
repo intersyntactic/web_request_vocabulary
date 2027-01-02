@@ -29,9 +29,13 @@
 - `KeepsJsonFields.keepFrom` no longer returns text checked_json refuses
   when adding `@morePages` takes a body exactly at one of its limits past
   it: that body is `BodyNotJson`, as any other past the limits.
-- `SendsBuiltFile`'s doc says what the consent, which caps only the size,
-  leaves to whoever grants the request: checking the method, and that the
-  trajectory built that file as that content type.
+- **Breaking:** `SendsBuiltFile`, a rule's consent to send a built file,
+  names the one method it may be sent by: `upTo(mostBytes, method:)`.
+  `GrantedRequest.sendingBuiltFile` returns null for a request with any
+  other. Its JSON, in a rule row and in a grant, has a required `method`
+  beside `mostBytes`: `post`, `put`, `patch` or `delete`. Whoever grants the
+  request must still check that the trajectory built that file as that
+  content type.
 
 ## 0.14.0
 

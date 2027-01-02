@@ -662,10 +662,12 @@ final class GrantedRequest {
   /// [proposed], whose body is a [BuiltFile], granted to send that file if
   /// it is at most [SendsBuiltFile.mostBytes], keeping what [keeps] lets
   /// through of the answer. Null when [proposed]'s body is not a
-  /// [BuiltFile], when [keeps] doesn't [ResponseBodyRule.pairsWith] what
-  /// [proposed] keeps, or when [redirects] is anything but
-  /// [FollowsNoRedirect], since a followed hop would send the file
-  /// elsewhere. The caller must already have checked that the flight rule
+  /// [BuiltFile], when its method is not [SendsBuiltFile.method], when
+  /// [keeps] doesn't [ResponseBodyRule.pairsWith] what [proposed] keeps, or
+  /// when [redirects] is anything but [FollowsNoRedirect], since a followed
+  /// hop would send the file elsewhere.
+  ///
+  /// The caller must already have checked that the flight rule
   /// covering [proposed] consents to sending built files, and taken
   /// [sends], [redirects] and [keeps] from that rule. [suit] is the suit
   /// running [proposed]'s trajectory, whose built folder alone the file is
@@ -678,6 +680,7 @@ final class GrantedRequest {
     required NumberedSuit suit,
   }) {
     if (proposed.body is! BuiltFile ||
+        proposed.method != sends.method.method ||
         redirects != const FollowsNoRedirect() ||
         !keeps.pairsWith(proposed.keep)) {
       return null;

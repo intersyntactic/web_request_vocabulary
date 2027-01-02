@@ -52,7 +52,7 @@ final _docx = MediaType.parse(
 final _toFile = ProposedRequest.fetchingToFile(_origin, path: _path);
 final _suit = NumberedSuit.parse('ens-suit-2')!;
 final _saves = SavesBodyToFile.upTo(1024 * 1024)!;
-final _sends = SendsBuiltFile.upTo(1024 * 1024)!;
+final _sends = SendsBuiltFile.upTo(1024 * 1024, method: ChangingMethod.put)!;
 
 /// A PUT of the built file named by [_hash], unless [body] is given.
 ProposedRequest _put({
@@ -113,13 +113,12 @@ void main() {
       expect(SavesBodyToFile.upTo(0), isNull);
       expect(SavesBodyToFile.upTo(1)?.mostBytes, 1);
       expect(SavesBodyToFile.upTo(SavesBodyToFile.largestCap + 1), isNull);
-      expect(SendsBuiltFile.upTo(0), isNull);
-      expect(SendsBuiltFile.upTo(1)?.mostBytes, 1);
-      expect(
-        SendsBuiltFile.upTo(SendsBuiltFile.largestCap)?.mostBytes,
-        16 * 1024 * 1024,
-      );
-      expect(SendsBuiltFile.upTo(SendsBuiltFile.largestCap + 1), isNull);
+      int? sendCap(int most) =>
+          SendsBuiltFile.upTo(most, method: ChangingMethod.put)?.mostBytes;
+      expect(sendCap(0), isNull);
+      expect(sendCap(1), 1);
+      expect(sendCap(SendsBuiltFile.largestCap), 16 * 1024 * 1024);
+      expect(sendCap(SendsBuiltFile.largestCap + 1), isNull);
     });
 
     test('a saved file is 0 bytes to 16 MiB', () {
@@ -281,6 +280,32 @@ void main() {
       }
     });
 
+    test('sendingBuiltFile grants only the method consented to', () {
+      for (final consented in ChangingMethod.values) {
+        for (final method in ChangingMethod.values) {
+          final granted = GrantedRequest.sendingBuiltFile(
+            _put(method: method),
+            const FollowsNoRedirect(),
+            sends: SendsBuiltFile.upTo(10, method: consented)!,
+            suit: _suit,
+            keeps: _keeps,
+          );
+          expect(
+            granted?.proposed.method,
+            method == consented ? method.method : null,
+            reason: '${method.name} under consent to ${consented.name}',
+          );
+        }
+      }
+    });
+
+    test('consents to different methods differ', () {
+      expect(
+        SendsBuiltFile.upTo(10, method: ChangingMethod.post),
+        isNot(SendsBuiltFile.upTo(10, method: ChangingMethod.put)),
+      );
+    });
+
     test('sendingBuiltFile refuses any redirect rule', () {
       final prefix = AddressPrefix.of(_origin, PathPrefix.parse('/v1.0/')!);
       expect(
@@ -385,6 +410,7 @@ void main() {
       final json = encodeGrantedRequest(_sending());
       expect(_object(json)['sendsBuiltFile'], {
         'mostBytes': 1024 * 1024,
+        'method': 'put',
         'suit': 'ens-suit-2',
       });
       final granted = decodeGrantedRequest(_overTheWire(json));
@@ -454,7 +480,11 @@ void main() {
       expect(
         () => decodeGrantedRequest(
           _with(text, {
-            'sendsBuiltFile': {'mostBytes': 10, 'suit': 'ens-suit-2'},
+            'sendsBuiltFile': {
+              'mostBytes': 10,
+              'method': 'put',
+              'suit': 'ens-suit-2',
+            },
           }),
         ),
         _refusing('sendsBuiltFile'),
@@ -519,7 +549,11 @@ void main() {
       expect(
         () => decodeGrantedRequest(
           _with(json, {
-            'sendsBuiltFile': {'mostBytes': 10, 'suit': 'ens-suit-2'},
+            'sendsBuiltFile': {
+              'mostBytes': 10,
+              'method': 'put',
+              'suit': 'ens-suit-2',
+            },
           }),
         ),
         _refusing('sendsBuiltFile'),
@@ -549,12 +583,52 @@ void main() {
         expect(
           () => decodeGrantedRequest(
             _with(json, {
-              'sendsBuiltFile': {'mostBytes': mostBytes, 'suit': 'ens-suit-2'},
+              'sendsBuiltFile': {
+                'mostBytes': mostBytes,
+                'method': 'put',
+                'suit': 'ens-suit-2',
+              },
             }),
           ),
           _refusing('sendsBuiltFile.mostBytes'),
         );
       }
+    });
+
+    test('a grant to send is refused unless its consent names the method '
+        'of its request', () {
+      final json = encodeGrantedRequest(_sending());
+      for (final method in ['post', 'patch', 'delete']) {
+        expect(
+          () => decodeGrantedRequest(_with(json, {'method': method})),
+          _refusing('sendsBuiltFile'),
+          reason: 'a $method request under consent to put',
+        );
+      }
+      for (final method in ['get', 'PUT', '', null]) {
+        expect(
+          () => decodeGrantedRequest(
+            _with(json, {
+              'sendsBuiltFile': {
+                'mostBytes': 10,
+                'method': method,
+                'suit': 'ens-suit-2',
+              },
+            }),
+          ),
+          _refusing('sendsBuiltFile.method'),
+          reason: 'consent to $method',
+        );
+      }
+      expect(
+        () => decodeGrantedRequest(
+          _with(json, {
+            'sendsBuiltFile': {'mostBytes': 10, 'suit': 'ens-suit-2'},
+          }),
+        ),
+        _refusing('sendsBuiltFile.method'),
+        reason: 'no method',
+      );
     });
 
     test('a saved file round-trips, and never with a body or created id', () {
@@ -619,16 +693,44 @@ void main() {
       );
       expect(
         () => decodeSendsBuiltFile(
-          JsonValue.parse({'mostBytes': SendsBuiltFile.largestCap + 1}),
+          JsonValue.parse({
+            'mostBytes': SendsBuiltFile.largestCap + 1,
+            'method': 'put',
+          }),
         ),
         _refusing('mostBytes'),
       );
       expect(
         () => decodeSendsBuiltFile(
-          JsonValue.parse({'mostBytes': 10, 'path': '/tmp'}),
+          JsonValue.parse({'mostBytes': 10, 'method': 'put', 'path': '/tmp'}),
         ),
         _unexpectedKey,
       );
+    });
+
+    test('consent to send round-trips every method, and no GET', () {
+      for (final method in ChangingMethod.values) {
+        final sends = SendsBuiltFile.upTo(10, method: method)!;
+        expect(encodeSendsBuiltFile(sends), {
+          'mostBytes': 10,
+          'method': method.name,
+        });
+        expect(
+          decodeSendsBuiltFile(_overTheWire(encodeSendsBuiltFile(sends))),
+          sends,
+        );
+      }
+      for (final bad in [
+        {'mostBytes': 10},
+        {'mostBytes': 10, 'method': 'get'},
+        {'mostBytes': 10, 'method': 'secret'},
+      ]) {
+        expect(
+          () => decodeSendsBuiltFile(JsonValue.parse(bad)),
+          _refusing('method'),
+          reason: '$bad',
+        );
+      }
     });
   });
 

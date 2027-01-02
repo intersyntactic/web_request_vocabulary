@@ -2,7 +2,7 @@ include: package:lints/recommended.yaml
 
 plugins:
   is_lint_rules:
-    version: ^0.1.11
+    version: ^0.1.13
     diagnostics:
       no_dynamic: true
       no_cast_from_untyped: true
@@ -11,6 +11,8 @@ plugins:
       no_json_object_check: true
       no_string_literal_compare: true
       no_visible_for_testing: true
+      no_format_exception_but_refusal: true
+      no_bound_catch_but_refusal: true
 
 # Strict: an implicit `dynamic` -- a cast that is not written, a generic left
 # raw, a type the compiler had to give up on -- is an error, not a silence.
